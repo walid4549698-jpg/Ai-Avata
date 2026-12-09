@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import config from "./config.js";
-import { scrub } from "./privacy.js";
+import { extractNames, scrubWithNames } from "./privacy.js";
 
 function logsDir() {
   return path.join(config.dataDir, "logs");
@@ -18,8 +18,12 @@ export function logEvent(event) {
   try {
     fs.mkdirSync(logsDir(), { recursive: true });
     const safe = { ...event, at: event.at || new Date().toISOString() };
-    if (typeof safe.text === "string") safe.text = scrub(safe.text);
-    if (typeof safe.reply === "string") safe.reply = scrub(safe.reply);
+    // nameSource = ข้อความดิบของผู้ถาม ใช้หาชื่อที่ต้องกรองเท่านั้น ไม่บันทึกลงไฟล์
+    const sources = [safe.text, ...[].concat(safe.nameSource ?? [])];
+    delete safe.nameSource;
+    const names = sources.flatMap((t) => extractNames(t));
+    if (typeof safe.text === "string") safe.text = scrubWithNames(safe.text, names);
+    if (typeof safe.reply === "string") safe.reply = scrubWithNames(safe.reply, names);
     fs.appendFileSync(todayFile(), JSON.stringify(safe) + "\n", "utf8");
   } catch {
     // ไม่ให้การบันทึก log ทำให้ระบบหลักล้ม

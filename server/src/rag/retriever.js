@@ -16,6 +16,17 @@ export function matchScript(query, scriptData) {
   return best;
 }
 
+function toResult({ item, score }) {
+  return { source: item.source, text: item.text, preview: item.preview, score };
+}
+
+function lexicalSearch(items, query, topK) {
+  return items
+    .map((item) => ({ item, score: similarity(query, item.text) }))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, topK);
+}
+
 /** ค้น top-k ท่อนความรู้/สคริปต์แบบ guide สำหรับโหมด rag/hybrid */
 export async function retrieveTopK(query, topK) {
   const index = loadIndex();
@@ -24,21 +35,31 @@ export async function retrieveTopK(query, topK) {
   );
   if (candidates.length === 0) return [];
 
-  if (index.usedEmbeddings) {
+  const withVec = candidates.filter((it) => Array.isArray(it.vector) && it.vector.length > 0);
+  const noVec = candidates.filter((it) => !(Array.isArray(it.vector) && it.vector.length > 0));
+
+  if (index.usedEmbeddings && withVec.length > 0) {
+    let queryVector = null;
     try {
-      const [queryVector] = await embedTexts([query]);
-      const scored = searchVectors(candidates, queryVector, topK);
-      return scored.map(({ item, score }) => ({ source: item.source, text: item.text, preview: item.preview, score }));
+      [queryVector] = await embedTexts([query]);
     } catch {
-      // fallback ไปใช้ lexical ด้านล่าง
+      queryVector = null;
+    }
+    if (Array.isArray(queryVector) && queryVector.length > 0) {
+      const byVector = searchVectors(withVec, queryVector, topK);
+      if (byVector.length > 0) {
+        // ท่อนที่ยังไม่มีเวกเตอร์ใช้ค้นด้วยคำแทน คะแนนคนละสเกลจึงไม่เอามาเรียงรวมกัน
+        // แต่กันที่ไว้ให้ไม่เกินครึ่งหนึ่ง (อย่างน้อย 1) เพื่อไม่ให้ข้อมูลส่วนนั้นหายไปจากการค้นเลย
+        const lexHits = lexicalSearch(noVec, query, topK).filter((r) => r.score > 0);
+        const lexSlots = topK >= 2 ? Math.min(lexHits.length, Math.floor(topK / 2)) : 0;
+        const vecSlots = Math.max(0, topK - lexSlots);
+        return [...byVector.slice(0, vecSlots), ...lexHits.slice(0, lexSlots)].map(toResult);
+      }
     }
   }
 
-  const scored = candidates
-    .map((item) => ({ item, score: similarity(query, item.text) }))
-    .sort((a, b) => b.score - a.score)
-    .slice(0, topK);
-  return scored.map(({ item, score }) => ({ source: item.source, text: item.text, preview: item.preview, score }));
+  // ไม่มีเวกเตอร์ใช้ได้ / ฝังคำถามไม่สำเร็จ / ค้นแบบเวกเตอร์ไม่ได้ผล — ค้นด้วยคำทั้งหมด
+  return lexicalSearch(candidates, query, topK).map(toResult);
 }
 
 export default { matchScript, retrieveTopK };

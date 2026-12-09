@@ -7,7 +7,14 @@ export const ERROR_MESSAGES = {
   unreachable: "ตอนนี้สมองของน้องบอทยังไม่พร้อม รอสักครู่นะครับ",
   timeout: "ขอโทษครับ คิดนานไปหน่อย ลองถามใหม่อีกครั้งนะครับ",
   no_model: "ยังไม่ได้เปิดสมองของน้องบอทเลยครับ",
+  empty: "ขอโทษครับ น้องบอทยังตอบข้อนี้ไม่ได้ ลองถามใหม่อีกครั้งนะครับ",
 };
+
+/** ใส่ reasoning_effort ลงในคำขอ (ถ้าตั้งค่าไว้) เพื่อไม่ให้โมเดลใช้โควตาโทเคนไปกับการคิดจนไม่เหลือคำตอบ */
+export function withReasoning(body, effort = config.llmReasoningEffort) {
+  if (typeof effort === "string" && effort.trim()) body.reasoning_effort = effort.trim();
+  return body;
+}
 
 async function postJson(url, body, timeoutMs) {
   const controller = new AbortController();
@@ -29,6 +36,8 @@ async function postJson(url, body, timeoutMs) {
 export function sanitizeReply(text) {
   let out = typeof text === "string" ? text : String(text ?? "");
   out = out.replace(/<think>[\s\S]*?<\/think>/gi, "");
+  // <think> ที่ไม่มีแท็กปิด (คำตอบถูกตัดกลางความคิด) — ตัดทิ้งตั้งแต่ <think> ไปจนจบ
+  out = out.replace(/<think>[\s\S]*$/i, "");
   out = out.replace(/[*#]/g, "");
   // ลบอีโมจิ (ช่วง unicode ของสัญลักษณ์รูปภาพทั่วไป)
   out = out.replace(
@@ -95,9 +104,10 @@ export async function askLLM({ systemPrompt, userText, temperature = 0.6 }) {
     ],
     response_format: SCHEMA,
     temperature,
-    max_tokens: 300,
+    max_tokens: 600,
     stream: false,
   };
+  withReasoning(body);
   let res;
   try {
     res = await postJson(`${config.llmBaseUrl}/chat/completions`, body, config.llmTimeoutMs);
@@ -121,11 +131,13 @@ export async function askLLM({ systemPrompt, userText, temperature = 0.6 }) {
   }
   const content = json?.choices?.[0]?.message?.content;
   if (content === undefined) return { ok: false, errorKey: "no_model" };
-  const { reply, emotion } = parseModelContent(content);
+  const { reply, emotion } = parseModelContent(content ?? "");
+  // โมเดลตอบว่าง (เช่นคิดจนหมดโควตา) — ถือว่าล้มเหลว ให้ระบบพูดประโยคสำรองแทนการเงียบ
+  if (!reply.trim()) return { ok: false, errorKey: "empty" };
   return { ok: true, reply, emotion };
 }
 
-/** เรียกเขียนคำถามใหม่ (ข้อ 9.4) temperature 0, max_tokens 80, timeout 5s */
+/** เรียกเขียนคำถามใหม่ (ข้อ 9.4) temperature 0, max_tokens 200, timeout 5s */
 export async function rewriteStandalone({ history, newText }) {
   const schema = {
     type: "json_schema",
@@ -156,9 +168,10 @@ export async function rewriteStandalone({ history, newText }) {
     ],
     response_format: schema,
     temperature: 0,
-    max_tokens: 80,
+    max_tokens: 200,
     stream: false,
   };
+  withReasoning(body);
   try {
     const res = await postJson(`${config.llmBaseUrl}/chat/completions`, body, 5000);
     if (!res.ok) return { ok: false };
@@ -199,4 +212,4 @@ export async function checkHealth() {
   return result;
 }
 
-export default { askLLM, rewriteStandalone, embedTexts, checkHealth, sanitizeReply, parseModelContent, ERROR_MESSAGES };
+export default { askLLM, rewriteStandalone, embedTexts, checkHealth, sanitizeReply, parseModelContent, withReasoning, ERROR_MESSAGES };

@@ -35,6 +35,8 @@ export const config = {
   llmChatModel: process.env.LLM_CHAT_MODEL || "",
   llmEmbedModel: process.env.LLM_EMBED_MODEL || "",
   llmTimeoutMs: Number(process.env.LLM_TIMEOUT_MS) || 30000,
+  // ปิดโหมด "คิดก่อนตอบ" ของโมเดลแนว reasoning (เช่น Qwen3.5) ตั้งเป็นค่าว่างถ้าไม่ต้องการส่งค่านี้
+  llmReasoningEffort: process.env.LLM_REASONING_EFFORT ?? "none",
   operatorPin: process.env.OPERATOR_PIN || "1234",
   listenGate: process.env.LISTEN_GATE || "wakeword",
   visionUrl: process.env.VISION_URL || "",

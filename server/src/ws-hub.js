@@ -179,7 +179,14 @@ export function createHub({ getSettings, setSettings }) {
         at: Date.now(),
       });
       broadcastOperators("retrieval", { displayId: doc.displayId, id, ...result.retrieval });
-      logEvent({ displayId: doc.displayId, kind: "say", text: resolved.standalone, reply: result.reply, source: result.source });
+      logEvent({
+        displayId: doc.displayId,
+        kind: "say",
+        text: resolved.standalone,
+        reply: result.reply,
+        source: result.source,
+        nameSource: text, // คำถามดิบ (คำถามที่เขียนใหม่อาจไม่มี "ผมชื่อ..." แล้ว) — ใช้หาชื่อที่ต้องกรอง ไม่ถูกบันทึก
+      });
     } catch (err) {
       if (!controller.aborted) {
         send(doc.ws, "error", { id, message: "เกิดข้อผิดพลาดในการตอบ ลองใหม่อีกครั้งนะครับ" });

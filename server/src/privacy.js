@@ -46,4 +46,34 @@ export function scrub(text) {
   return out;
 }
 
-export default { scrub };
+/** ดึง "ชื่อ" ที่ผู้ถามแนะนำตัวไว้ (เช่น "ผมชื่อสมชาย" → ["สมชาย"]) ใช้กรองชื่อเดียวกันที่โผล่ในข้อความอื่น */
+export function extractNames(text) {
+  if (typeof text !== "string" || !text) return [];
+  const names = new Set();
+  for (const m of text.matchAll(NAME_RE)) {
+    const { core } = stripTrailingParticle(m[2]);
+    if (core.length >= 2) names.add(core);
+  }
+  return [...names];
+}
+
+function escapeRegExp(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * scrub ตามปกติ แล้วกรองชื่อที่รู้อยู่แล้วทุกตำแหน่ง (ภาษาไทยไม่เว้นวรรคระหว่างคำ จึงแทนแบบ substring
+ * ซึ่งครอบคลุม "คุณสมชาย" "น้องสมชาย" ด้วย)
+ */
+export function scrubWithNames(text, names) {
+  let out = scrub(text);
+  if (typeof out !== "string" || !out || !Array.isArray(names)) return out;
+  const list = [...new Set(names.filter((n) => typeof n === "string" && n.length >= 2))]
+    .sort((a, b) => b.length - a.length);
+  for (const name of list) {
+    out = out.replace(new RegExp(escapeRegExp(name), "g"), MASK);
+  }
+  return out;
+}
+
+export default { scrub, extractNames, scrubWithNames };
