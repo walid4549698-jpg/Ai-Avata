@@ -13,6 +13,7 @@
  *     - containerElement : DOM element ที่จะใส่อวาตาร์ลงไป (จะเติมเต็มขนาดของ element นี้)
  *     - options.background : true (ค่าเริ่มต้น) = วาดฉากหลังในตัว, false = พื้นหลังโปร่งใส
  *     - options.trace : true = แสดงภาพอ้างอิง ref/front.png ทับแบบโปร่งแสง (ไว้เทียบความแม่นยำ)
+ *     - options.traceSrc : ที่อยู่ภาพอ้างอิง (ค่าเริ่มต้น "ref/front.png") โหลดเฉพาะตอนเปิด trace
  *
  *   av.setEmotion(name, { instant: true })
  *     - name เป็นหนึ่งใน 'neutral' | 'happy' | 'surprised' | 'sad' | 'thinking'
@@ -128,6 +129,7 @@
     var opts = options || {};
     var showBg = opts.background !== false;
     var traceOn = !!opts.trace;
+    var traceSrc = opts.traceSrc || "ref/front.png";
 
     // คำนำหน้า id เฉพาะของอินสแตนซ์นี้ ใช้กับทุก id/url(#...) ภายใน SVG ของตัวเอง
     // เพื่อไม่ให้ id ชนกับอวาตาร์ตัวอื่นที่อาจถูกสร้างพร้อมกันในหน้าเดียวกัน
@@ -475,11 +477,18 @@
     // ---------- ภาพอ้างอิงโปร่งแสง (debug trace overlay) ----------
     var traceImg = el("image", {
       x: 0, y: 0, width: 2000, height: 2000,
-      href: "ref/front.png",
       opacity: traceOn ? 0.45 : 0,
       style: "pointer-events:none"
     }, svg);
-    traceImg.setAttributeNS("http://www.w3.org/1999/xlink", "xlink:href", "ref/front.png");
+    // ใส่ที่อยู่ภาพเฉพาะตอนเปิด trace ครั้งแรก — หน้าที่ไม่ใช้ trace จะได้ไม่โหลดภาพ (และไม่เจอ 404)
+    var traceLoaded = false;
+    function ensureTraceImage() {
+      if (traceLoaded) return;
+      traceLoaded = true;
+      traceImg.setAttribute("href", traceSrc);
+      traceImg.setAttributeNS("http://www.w3.org/1999/xlink", "xlink:href", traceSrc);
+    }
+    if (traceOn) ensureTraceImage();
 
     // ===================================================================
     // สถานะภายในสำหรับอนิเมชัน
@@ -534,6 +543,7 @@
 
     function setTrace(v) {
       traceOn = !!v;
+      if (traceOn) ensureTraceImage();
       traceImg.setAttribute("opacity", traceOn ? 0.45 : 0);
     }
     function toggleTrace() {

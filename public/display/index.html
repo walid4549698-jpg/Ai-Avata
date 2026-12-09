@@ -4,12 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <title>น้องบอท</title>
+<link rel="stylesheet" href="../shared/beaver.css">
 <link rel="stylesheet" href="./style.css">
 </head>
 <body>
   <main id="stage">
     <div id="glow" class="glow" hidden aria-hidden="true"></div>
-    <img id="avatar" class="avatar" alt="ตัวการ์ตูนน้องบอท" src="">
+    <div id="avatar" class="avatar" role="img" aria-label="ตัวการ์ตูนน้องบอท"></div>
     <p id="subtitle" class="subtitle" aria-live="polite"></p>
     <p id="idle-hint" class="idle-hint" hidden></p>
   </main>
@@ -24,6 +25,7 @@
     แตะเพื่อเริ่มระบบ
   </button>
 
+  <script src="../shared/beaver.js"></script>
   <script type="module" src="./main.js"></script>
 </body>
 </html>

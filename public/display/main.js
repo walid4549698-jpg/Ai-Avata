@@ -12,7 +12,7 @@ import { EMOTIONS } from "../shared/svg-avatar.js";
 const params = new URLSearchParams(location.search);
 const displayId = params.get("id") || "display-1";
 
-const avatarImg = document.getElementById("avatar");
+const avatarEl = document.getElementById("avatar");
 const subtitleEl = document.getElementById("subtitle");
 const idleHintEl = document.getElementById("idle-hint");
 const glowEl = document.getElementById("glow");
@@ -21,7 +21,7 @@ const listeningOffBanner = document.getElementById("listening-off");
 const voiceWarning = document.getElementById("voice-warning");
 const tapOverlay = document.getElementById("tap-overlay");
 
-avatar.init(avatarImg);
+avatar.init(avatarEl);
 
 function uuid() {
   if (window.crypto && typeof window.crypto.randomUUID === "function") {
@@ -59,30 +59,9 @@ let resumeTimer = null;
 let emotionHoldTimer = null;
 let errorTimer = null;
 
-function keyFor(p, emotion, open) {
-  switch (p) {
-    case "connecting":
-      return "neutral_closed";
-    case "idle":
-      return `${emotion}_closed`;
-    case "listening":
-      return "neutral_closed";
-    case "thinking":
-      return "thinking";
-    case "speaking":
-      return `${emotion}_${open ? "open" : "closed"}`;
-    case "error":
-      return "sad_closed";
-    default:
-      return "neutral_closed";
-  }
-}
-
 function render() {
-  const key = keyFor(phase, currentEmotion, mouthOpen);
-  avatar.showKey(key);
-  avatarImg.classList.toggle("faded", phase === "connecting");
-  avatarImg.classList.toggle("breathing", phase === "idle");
+  avatar.show(phase, currentEmotion, mouthOpen);
+  avatarEl.classList.toggle("faded", phase === "connecting");
   glowEl.hidden = phase !== "listening";
   idleHintEl.hidden = phase !== "idle";
   idleHintEl.textContent = config.idleHint || "";

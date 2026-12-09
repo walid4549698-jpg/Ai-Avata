@@ -1,53 +1,71 @@
 // public/display/avatar.js
-// โหลดภาพ 9 สถานะ (4 อารมณ์ x ปากเปิด/ปิด + thinking) จาก /images/*.png
-// ถ้าโหลดไม่สำเร็จ ใช้ภาพสำรอง SVG (shared/svg-avatar.js) แทนโดยอัตโนมัติ
-// ไม่มีการ fade ระหว่างสลับภาพ (ตามข้อ 10/15.5)
+// ตัวการ์ตูนหน้าเครื่องแสดง = น้องบีเวอร์ CPW (shared/beaver.js — SVG เคลื่อนไหวได้)
+// main.js สั่งผ่าน show(phase, emotion, mouthOpen) แล้วไฟล์นี้แปลงเป็นท่าทางของบีเวอร์
+// ถ้าโหลด beaver.js ไม่ได้ ถอยไปใช้ภาพสำรอง SVG แบบเดิม (shared/svg-avatar.js)
 
-import { allKeys, fallbackForKey } from "../shared/svg-avatar.js";
+import { fallbackForKey } from "../shared/svg-avatar.js";
 
-const KEYS = allKeys();
-const sources = {};
-let imgEl = null;
+// ความอ้าปากตอน TTS สลับ "เปิด" (0..1) — ไม่อ้าสุดเพื่อให้ดูเป็นธรรมชาติ
+const MOUTH_OPEN = 0.75;
+
+let beaver = null;
+let fallbackImg = null;
 let lastKey = "";
 
-function realPath(key) {
-  return `/images/${key}.png`;
+/** container = กล่องที่จะใส่ตัวการ์ตูน (div#avatar) */
+export function init(container) {
+  if (window.BeaverAvatar && typeof window.BeaverAvatar.create === "function") {
+    try {
+      beaver = window.BeaverAvatar.create(container, { background: false });
+      return;
+    } catch {
+      beaver = null;
+    }
+  }
+  fallbackImg = document.createElement("img");
+  fallbackImg.className = "avatar-fallback";
+  fallbackImg.alt = "";
+  container.appendChild(fallbackImg);
 }
 
-function loadOne(key) {
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.onload = () => {
-      sources[key] = realPath(key);
-      resolve();
-    };
-    img.onerror = () => {
-      sources[key] = fallbackForKey(key);
-      resolve();
-    };
-    img.src = realPath(key);
-  });
+/** เผื่อไว้ให้ main.js เรียกแบบเดิม — บีเวอร์ไม่ต้องโหลดภาพล่วงหน้า */
+export async function preload() {}
+
+/** อารมณ์ที่ใช้จริงในแต่ละช่วงของ state machine (ข้อ 10) */
+function emotionFor(phase, emotion) {
+  switch (phase) {
+    case "thinking":
+      return "thinking";
+    case "idle":
+    case "speaking":
+      return emotion;
+    case "error":
+      return "sad";
+    default:
+      return "neutral"; // connecting / listening
+  }
 }
 
-export async function preload() {
-  await Promise.all(KEYS.map(loadOne));
-}
-
-export function init(imageElement) {
-  imgEl = imageElement;
-}
-
-export function imageFor(key) {
-  return sources[key] || fallbackForKey(key);
-}
-
-export function showKey(key) {
-  if (!imgEl) return;
-  if (lastKey === key) return;
-  imgEl.src = imageFor(key);
+export function show(phase, emotion, mouthOpen) {
+  const emo = emotionFor(phase, emotion);
+  const talking = phase === "speaking" || phase === "error";
+  const open = talking && !!mouthOpen;
+  const key = `${emo}|${talking}|${open}`;
+  if (key === lastKey) return;
   lastKey = key;
+
+  if (beaver) {
+    beaver.setEmotion(emo);
+    beaver.setSpeaking(phase === "speaking");
+    beaver.setMouth(open ? MOUTH_OPEN : 0);
+    return;
+  }
+  if (fallbackImg) {
+    const fbKey = emo === "thinking" ? "thinking" : `${emo}_${open ? "open" : "closed"}`;
+    fallbackImg.src = fallbackForKey(fbKey);
+  }
 }
 
-export function hasRealImages() {
-  return KEYS.every((k) => (sources[k] || "").startsWith("/images/"));
+export function usingBeaver() {
+  return !!beaver;
 }
