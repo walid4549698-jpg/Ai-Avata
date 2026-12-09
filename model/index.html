@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>น้องบีเวอร์ CPW — โมเดล</title>
+<link rel="stylesheet" href="beaver.css">
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    background: #120d16;
+    overflow: hidden;
+    font-family: "Tahoma", "Segoe UI", sans-serif;
+  }
+  #stageHost {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+  }
+
+  #controls {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 10;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+    justify-content: center;
+    padding: 12px 16px calc(14px + env(safe-area-inset-bottom, 0px));
+    background: rgba(20, 14, 24, 0.72);
+    backdrop-filter: blur(6px);
+    transition: transform 0.25s ease, opacity 0.25s ease;
+  }
+  #controls.hidden {
+    transform: translateY(110%);
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .btn {
+    border: none;
+    border-radius: 999px;
+    padding: 9px 16px;
+    font-size: 14px;
+    font-weight: 600;
+    color: #fff;
+    background: #4FA8E0;
+    cursor: pointer;
+    box-shadow: 0 2px 6px rgba(0,0,0,0.3);
+  }
+  .btn:active { transform: scale(0.96); }
+  .btn.alt { background: #F28C38; }
+  .btn.ghost { background: #6b5b86; }
+  .btn[aria-pressed="true"] {
+    background: #1E3FA8;
+    box-shadow: 0 0 0 3px rgba(255,255,255,0.55), 0 2px 6px rgba(0,0,0,0.3);
+  }
+
+  .row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+
+  label.mouth-label {
+    color: #fff;
+    font-size: 13px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  input[type="range"] { width: 140px; }
+  input[type="text"] {
+    border-radius: 10px;
+    border: none;
+    padding: 8px 10px;
+    font-size: 14px;
+    min-width: 160px;
+  }
+
+  #hint {
+    position: fixed;
+    top: 10px;
+    left: 50%;
+    transform: translateX(-50%);
+    color: #fff;
+    background: rgba(0,0,0,0.4);
+    padding: 4px 12px;
+    border-radius: 999px;
+    font-size: 12px;
+    z-index: 10;
+  }
+</style>
+</head>
+<body>
+
+<div id="hint">กด H เพื่อซ่อน/แสดงแถบควบคุม</div>
+<div id="stageHost"></div>
+
+<div id="controls">
+  <div class="row">
+    <button class="btn" data-emotion="neutral" aria-pressed="true">ปกติ</button>
+    <button class="btn" data-emotion="happy" aria-pressed="false">ดีใจ</button>
+    <button class="btn" data-emotion="surprised" aria-pressed="false">ตกใจ</button>
+    <button class="btn" data-emotion="sad" aria-pressed="false">เศร้า</button>
+    <button class="btn" data-emotion="thinking" aria-pressed="false">กำลังคิด</button>
+  </div>
+  <div class="row">
+    <label class="mouth-label">ปาก
+      <input id="mouthSlider" type="range" min="0" max="100" value="0">
+    </label>
+    <button class="btn alt" id="btnLipSync">ทดสอบขยับปาก</button>
+  </div>
+  <div class="row">
+    <input id="speakText" type="text" placeholder="พิมพ์ข้อความแล้วให้พูด..." aria-label="ข้อความที่จะให้พูด">
+    <button class="btn ghost" id="btnSpeak">พูดด้วยเสียง</button>
+  </div>
+</div>
+
+<script src="beaver.js"></script>
+<script>
+(function () {
+  "use strict";
+
+  var initQs = new URLSearchParams(window.location.search);
+  var host = document.getElementById("stageHost");
+  var av = BeaverAvatar.create(host, { background: true, trace: initQs.get("trace") === "1" });
+
+  // ---------- ปุ่มอารมณ์ (พร้อมสถานะ "กำลังถูกเลือก" ผ่าน aria-pressed + สไตล์ active) ----------
+  var buttons = document.querySelectorAll("[data-emotion]");
+  function setActiveEmotionButton(name) {
+    buttons.forEach(function (b) {
+      b.setAttribute("aria-pressed", b.getAttribute("data-emotion") === name ? "true" : "false");
+    });
+  }
+  buttons.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      var name = btn.getAttribute("data-emotion");
+      av.setEmotion(name);
+      setActiveEmotionButton(name);
+    });
+  });
+
+  // ---------- รองรับ query string สำหรับทดสอบ/ถ่ายภาพหน้าจอ ----------
+  // ตัวอย่าง: index.html?emotion=surprised&mouth=1
+  // ใช้ instant:true เพื่อให้ค่ากระโดดไปเป้าหมายทันที (ไม่ไล่ tween) ภาพที่ถ่ายจะได้ผลลัพธ์แน่นอนซ้ำได้
+  (function applyQueryParams() {
+    var qs = new URLSearchParams(window.location.search);
+    var qEmotion = qs.get("emotion");
+    var qMouth = qs.get("mouth");
+    if (qEmotion) {
+      av.setEmotion(qEmotion, { instant: true });
+      setActiveEmotionButton(qEmotion);
+    }
+    if (qMouth !== null) {
+      var mv = parseFloat(qMouth);
+      if (!isNaN(mv)) {
+        av.setMouth(mv, { instant: true });
+        var slider = document.getElementById("mouthSlider");
+        if (slider) slider.value = Math.round(mv * 100);
+      }
+    }
+  })();
+
+  // ---------- สไลเดอร์ปาก ----------
+  var mouthSlider = document.getElementById("mouthSlider");
+  mouthSlider.addEventListener("input", function () {
+    av.setMouth(parseInt(mouthSlider.value, 10) / 100);
+  });
+
+  // ---------- ซ่อน/แสดงแถบควบคุมด้วยปุ่ม H ----------
+  // ไม่ทำงานถ้ากำลังพิมพ์อยู่ในช่องข้อความ (input/textarea/contenteditable)
+  // หรือมีการกดปุ่มเสริม (ctrl/alt/meta) อยู่ด้วย เพื่อไม่ให้ไปชนกับการพิมพ์ตัวอักษร h ปกติ
+  var controls = document.getElementById("controls");
+  function isTypingTarget(target) {
+    if (!target) return false;
+    var tag = target.tagName ? target.tagName.toUpperCase() : "";
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+    if (target.isContentEditable) return true;
+    return false;
+  }
+  window.addEventListener("keydown", function (ev) {
+    if (ev.ctrlKey || ev.altKey || ev.metaKey) return;
+    if (isTypingTarget(ev.target)) return;
+    if (ev.key === "h" || ev.key === "H") {
+      controls.classList.toggle("hidden");
+      // เมื่อซ่อนแถบควบคุมแล้ว คืนพื้นที่ด้านล่างให้ตัวละครขยายเต็มจอได้ (ดู .controls-hidden ใน beaver.css)
+      var stageEl = host.querySelector(".beaver-stage");
+      if (stageEl) stageEl.classList.toggle("controls-hidden", controls.classList.contains("hidden"));
+    }
+    if (ev.key === "t" || ev.key === "T") {
+      av.toggleTrace();
+    }
+  });
+
+  // ---------- ทดสอบขยับปาก (lip-sync จำลองด้วยตัวจับเวลา) ----------
+  var fakeLipTimer = null;
+  function stopFakeLip() {
+    if (fakeLipTimer) { clearTimeout(fakeLipTimer); fakeLipTimer = null; }
+    av.setSpeaking(false);
+    av.setMouth(0);
+    mouthSlider.value = 0;
+  }
+  document.getElementById("btnLipSync").addEventListener("click", function () {
+    // หยุดการ "พูดด้วยเสียง" ก่อนเสมอ ไม่ให้ตัวจับเวลาสองชุดแย่งกันสั่ง setMouth/setSpeaking
+    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+    stopSpeaking();
+    if (fakeLipTimer) stopFakeLip();
+    av.setSpeaking(true);
+    var endAt = Date.now() + 4000;
+    function tick() {
+      if (Date.now() >= endAt) { stopFakeLip(); return; }
+      var v = Math.random() < 0.12 ? 0 : (0.2 + Math.random() * 0.8);
+      av.setMouth(v);
+      mouthSlider.value = Math.round(v * 100);
+      fakeLipTimer = setTimeout(tick, 110 + Math.random() * 60);
+    }
+    tick();
+  });
+
+  // ---------- พูดด้วยเสียง (speechSynthesis ภาษาไทย) ----------
+  var speakLipTimer = null;
+  var speakSafety = null;
+  var currentUtter = null; // utterance ล่าสุดที่ยังทำงานอยู่ ใช้กันเหตุการณ์เก่าทำงานหลอกทับของใหม่
+  var cachedThaiVoice = null;
+
+  function pickThaiVoice() {
+    if (cachedThaiVoice) return cachedThaiVoice;
+    var voices = window.speechSynthesis ? window.speechSynthesis.getVoices() : [];
+    for (var i = 0; i < voices.length; i++) {
+      if (voices[i].lang && voices[i].lang.toLowerCase().indexOf("th") === 0) {
+        cachedThaiVoice = voices[i];
+        return cachedThaiVoice;
+      }
+    }
+    return null;
+  }
+
+  function startFakeLipWhileSpeaking(utter) {
+    function tick() {
+      if (utter !== currentUtter) return; // utterance นี้ถูกแทนที่/หยุดไปแล้ว เลิกจับเวลาต่อ
+      var v = Math.random() < 0.12 ? 0 : (0.2 + Math.random() * 0.8);
+      av.setMouth(v);
+      mouthSlider.value = Math.round(v * 100);
+      speakLipTimer = setTimeout(tick, 110 + Math.random() * 60);
+    }
+    tick();
+  }
+
+  function stopSpeaking() {
+    if (speakLipTimer) { clearTimeout(speakLipTimer); speakLipTimer = null; }
+    if (speakSafety) { clearTimeout(speakSafety); speakSafety = null; }
+    currentUtter = null;
+    av.setSpeaking(false);
+    av.setMouth(0);
+    mouthSlider.value = 0;
+  }
+
+  document.getElementById("btnSpeak").addEventListener("click", function () {
+    var text = document.getElementById("speakText").value.trim();
+    if (!text) return;
+    if (!("speechSynthesis" in window)) {
+      alert("เบราว์เซอร์นี้ไม่รองรับการพูด (speechSynthesis)");
+      return;
+    }
+    // หยุด "ทดสอบขยับปาก" ก่อนเสมอ ไม่ให้ตัวจับเวลาสองชุดแย่งกันสั่ง setMouth/setSpeaking
+    stopFakeLip();
+    window.speechSynthesis.cancel();
+    stopSpeaking();
+
+    var utter = new SpeechSynthesisUtterance(text);
+    currentUtter = utter;
+    utter.lang = "th-TH";
+    var thVoice = pickThaiVoice();
+    if (thVoice) utter.voice = thVoice;
+
+    av.setSpeaking(true);
+    startFakeLipWhileSpeaking(utter);
+
+    utter.onboundary = function () {
+      if (utter !== currentUtter) return;
+      av.setMouth(1);
+    };
+    // speechSynthesis.cancel() จะยิง onend/onerror ของ utterance เก่าแบบ async
+    // ต้องเช็กว่ายังเป็น utterance ปัจจุบันอยู่จริง ไม่งั้น utterance เก่าจะไปหยุด
+    // ตัวจับเวลา lip-sync ของ utterance ใหม่ที่เพิ่งเริ่มพูด
+    utter.onend = function () { if (utter === currentUtter) stopSpeaking(); };
+    utter.onerror = function () { if (utter === currentUtter) stopSpeaking(); };
+
+    // หมดเวลากันค้าง: หยุดทั้งเสียงและปากพร้อมกัน
+    speakSafety = setTimeout(function () {
+      if (utter !== currentUtter) return;
+      stopSpeaking();
+      window.speechSynthesis.cancel();
+    }, text.length * 250 + 3000);
+    window.speechSynthesis.speak(utter);
+  });
+
+  // โหลดรายชื่อเสียงล่วงหน้า (บางเบราว์เซอร์ต้องรอ event นี้ถึงจะมีรายชื่อเสียง)
+  // และแคชเสียงไทยที่เจอไว้ใช้ซ้ำ
+  if ("speechSynthesis" in window) {
+    pickThaiVoice(); // ลองอ่านทันที เผื่อเบราว์เซอร์มีรายชื่อเสียงพร้อมอยู่แล้ว
+    window.speechSynthesis.onvoiceschanged = function () {
+      cachedThaiVoice = null;
+      pickThaiVoice();
+    };
+  }
+})();
+</script>
+</body>
+</html>

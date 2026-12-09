@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>แก้สคริปต์และความรู้ — น้องบอท</title>
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <div id="pin-screen" class="pin-screen">
+    <form id="pin-form" class="pin-form">
+      <h1>หน้าแก้ข้อมูล</h1>
+      <label for="pin-input">รหัส PIN</label>
+      <input id="pin-input" name="pin" type="password" inputmode="numeric" autocomplete="off" required>
+      <p id="pin-error" class="error-text" role="alert" hidden></p>
+      <button type="submit">เข้าสู่ระบบ</button>
+    </form>
+  </div>
+
+  <div id="app" class="app" hidden>
+    <header class="topbar">
+      <h1>แก้สคริปต์และความรู้</h1>
+      <span id="health-pill" class="pill pill-unknown">LLM: -</span>
+      <button id="logout-btn" type="button" class="link-btn">ออกจากระบบ</button>
+    </header>
+
+    <nav class="tabs" aria-label="หัวข้อ">
+      <button class="tab-btn active" data-tab="scripts" type="button">สคริปต์</button>
+      <button class="tab-btn" data-tab="knowledge" type="button">ความรู้</button>
+      <button class="tab-btn" data-tab="test" type="button">ทดสอบ</button>
+    </nav>
+
+    <section id="tab-scripts" class="tab-panel active">
+      <div class="panel">
+        <h2>สคริปต์ทั้งหมด</h2>
+        <div class="row">
+          <select id="script-list"></select>
+          <button type="button" id="new-script-btn">สร้างสคริปต์ใหม่</button>
+          <button type="button" id="delete-script-btn">ลบสคริปต์นี้</button>
+          <button type="button" id="import-script-btn">นำเข้า .json</button>
+          <input id="import-script-file" type="file" accept="application/json" hidden>
+          <button type="button" id="export-script-btn">ส่งออก .json</button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>รายละเอียดสคริปต์</h2>
+        <label>ชื่อสคริปต์ (ไฟล์)
+          <input id="script-name" type="text" pattern="[a-z0-9-]{1,40}" placeholder="เช่น default">
+        </label>
+        <label>ชื่อหัวเรื่อง (title)
+          <input id="script-title" type="text">
+        </label>
+        <label>คำตอบสำรอง (fallback.reply)
+          <textarea id="script-fallback-reply" rows="2"></textarea>
+        </label>
+        <label>อารมณ์คำตอบสำรอง (fallback.emotion)
+          <select id="script-fallback-emotion">
+            <option value="neutral">neutral</option>
+            <option value="happy">happy</option>
+            <option value="surprised">surprised</option>
+            <option value="sad">sad</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="panel">
+        <h2>รายการคำถาม-คำตอบ</h2>
+        <button type="button" id="add-entry-btn">+ เพิ่มรายการ</button>
+        <div id="entries-list" class="entries-list"></div>
+        <p id="script-error" class="error-text" role="alert" hidden></p>
+        <p id="script-saved" class="success-text" role="status" hidden>บันทึกแล้ว</p>
+        <button type="button" id="save-script-btn">บันทึกสคริปต์</button>
+      </div>
+    </section>
+
+    <section id="tab-knowledge" class="tab-panel">
+      <div class="panel">
+        <h2>ไฟล์ความรู้</h2>
+        <div class="row">
+          <select id="knowledge-list"></select>
+          <button type="button" id="new-knowledge-btn">สร้างไฟล์ใหม่</button>
+          <button type="button" id="delete-knowledge-btn">ลบไฟล์นี้</button>
+          <label class="upload-label">อัปโหลด (.md/.txt)
+            <input id="knowledge-upload" type="file" accept=".md,.txt">
+          </label>
+        </div>
+        <div class="row">
+          <label style="flex:1">ชื่อไฟล์ (ไม่มีนามสกุล)
+            <input id="knowledge-name" type="text" placeholder="เช่น school-info">
+          </label>
+          <label>นามสกุล
+            <select id="knowledge-ext">
+              <option value="md">.md</option>
+              <option value="txt">.txt</option>
+            </select>
+          </label>
+        </div>
+        <textarea id="knowledge-content" rows="16" placeholder="เนื้อหาความรู้..."></textarea>
+        <p id="knowledge-error" class="error-text" role="alert" hidden></p>
+        <p id="knowledge-saved" class="success-text" role="status" hidden>บันทึกแล้ว</p>
+        <div class="row">
+          <button type="button" id="save-knowledge-btn">บันทึกไฟล์</button>
+          <button type="button" id="reindex-btn">สร้างดัชนีใหม่</button>
+          <span id="reindex-status"></span>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-test" class="tab-panel">
+      <div class="panel">
+        <h2>ทดสอบคำตอบ</h2>
+        <div class="row">
+          <input id="test-input" type="text" placeholder="พิมพ์คำถามทดสอบ">
+          <button type="button" id="test-ask-btn">ถาม</button>
+        </div>
+        <div id="test-result" class="test-result"></div>
+      </div>
+    </section>
+  </div>
+
+  <script type="module" src="./editor.js"></script>
+</body>
+</html>

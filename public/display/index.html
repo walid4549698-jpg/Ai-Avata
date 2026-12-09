@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>น้องบอท</title>
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <main id="stage">
+    <div id="glow" class="glow" hidden aria-hidden="true"></div>
+    <img id="avatar" class="avatar" alt="ตัวการ์ตูนน้องบอท" src="">
+    <p id="subtitle" class="subtitle" aria-live="polite"></p>
+    <p id="idle-hint" class="idle-hint" hidden></p>
+  </main>
+
+  <div id="connecting" class="banner banner-top" role="status" hidden>กำลังเชื่อมต่อ…</div>
+  <div id="listening-off" class="banner banner-top" role="status" hidden>ปิดรับเสียงชั่วคราว</div>
+  <div id="voice-warning" class="banner banner-warning" role="status" hidden>ไม่พบเสียงพูดภาษาไทยในเครื่องนี้ กรุณาติดตั้งเสียงไทยของ Windows</div>
+
+  <p id="privacy-badge" class="privacy-badge">จุดนี้มีระบบรับเสียงอัตโนมัติ</p>
+
+  <button id="tap-overlay" class="tap-overlay" type="button" hidden>
+    แตะเพื่อเริ่มระบบ
+  </button>
+
+  <script type="module" src="./main.js"></script>
+</body>
+</html>

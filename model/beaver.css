@@ -1,0 +1,121 @@
+/* ===================================================================
+   beaver.css — สไตล์สำหรับสเตจอวาตาร์ "น้องบีเวอร์ CPW"
+   ใช้ประกอบกับ beaver.js (ไม่บังคับ แต่ทำให้ฉากพื้นหลัง/การจัดวางสวยงาม)
+   =================================================================== */
+
+.beaver-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-width: 100vw;
+  min-height: 100vh;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #1a1420; /* กันขอบดำกรณี background:false */
+  font-family: "Tahoma", "Segoe UI", sans-serif;
+  /* เผื่อพื้นที่ด้านล่างไว้สำหรับแถบควบคุมที่ลอยทับอยู่ (position:fixed) กันตัวละคร
+     (หมวก -> เท้า) ถูกแถบควบคุมบังตอนแสดงอยู่ ปรับเป็น 0 เมื่อซ่อนแถบควบคุมแล้ว (ดู .controls-hidden) */
+  padding-bottom: 130px;
+  box-sizing: border-box;
+  transition: padding-bottom 0.25s ease;
+}
+.beaver-stage.controls-hidden {
+  padding-bottom: 0;
+}
+
+.beaver-stage.no-bg {
+  background: transparent;
+}
+
+/* ---------- ฉากหลัง (ผนัง + หน้าต่าง + โคมไฟ + ชั้นวาง) ---------- */
+.beaver-bg {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: linear-gradient(180deg, #7a3550 0%, #9a5468 20%, #8a6a93 55%, #6f6690 100%);
+}
+
+.beaver-bg .lamp {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(18px);
+  opacity: 0.85;
+}
+
+.beaver-bg .lamp.l1 {
+  width: 18vmin; height: 18vmin; left: 8%; top: 18%;
+  background: radial-gradient(circle, #ffd9a0 0%, #ff8a3d 55%, rgba(255,138,61,0) 75%);
+}
+.beaver-bg .lamp.l2 {
+  width: 12vmin; height: 12vmin; left: 18%; top: 48%;
+  background: radial-gradient(circle, #ffe3b0 0%, #ff9a4d 55%, rgba(255,154,77,0) 75%);
+}
+.beaver-bg .lamp.l3 {
+  width: 9vmin; height: 9vmin; right: 12%; top: 12%;
+  background: radial-gradient(circle, #fff0c8 0%, #ffb15c 55%, rgba(255,177,92,0) 75%);
+}
+
+.beaver-bg .window {
+  position: absolute;
+  right: 6%;
+  top: 10%;
+  width: 26vmin;
+  height: 34vmin;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #bfe3f7 0%, #8fc7ec 55%, #cfe8c9 100%);
+  box-shadow: 0 0 0 10px #8a5a3a, 0 0 0 13px #6e4327;
+  opacity: 0.55;
+  filter: blur(1.5px);
+}
+.beaver-bg .window::before,
+.beaver-bg .window::after {
+  content: "";
+  position: absolute;
+  background: #6e4327;
+  opacity: 0.9;
+}
+.beaver-bg .window::before { left: 50%; top: 0; width: 4px; height: 100%; transform: translateX(-50%); }
+.beaver-bg .window::after { top: 50%; left: 0; width: 100%; height: 4px; transform: translateY(-50%); }
+
+.beaver-bg .shelf {
+  position: absolute;
+  left: 4%;
+  bottom: 14%;
+  width: 16vmin;
+  height: 2.2vmin;
+  background: #5a3b26;
+  opacity: 0.4;
+  border-radius: 3px;
+  filter: blur(1px);
+}
+.beaver-bg .plant {
+  position: absolute;
+  left: 6%;
+  bottom: 15.5%;
+  width: 7vmin;
+  height: 10vmin;
+  opacity: 0.35;
+  filter: blur(1.5px);
+  background:
+    radial-gradient(circle at 30% 20%, #3e6b4a 0 18%, transparent 19%),
+    radial-gradient(circle at 60% 10%, #3e6b4a 0 20%, transparent 21%),
+    radial-gradient(circle at 45% 35%, #3e6b4a 0 22%, transparent 23%);
+}
+
+.beaver-char-wrap {
+  position: relative;
+  width: min(90vmin, 92vw, calc(100vh - 150px));
+  height: min(90vmin, 92vh, calc(100vh - 150px));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.beaver-char-wrap svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  overflow: visible;
+}

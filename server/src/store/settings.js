@@ -1,0 +1,141 @@
+// การตั้งค่า (เก็บใน data/settings.json) — ข้อ 7 / 15.4
+import fs from "node:fs";
+import path from "node:path";
+import config from "../config.js";
+
+export const EMOTIONS = ["neutral", "happy", "surprised", "sad"];
+export const LISTEN_GATES = ["wakeword", "presence", "presence+wakeword", "always"];
+export const MODES = ["script", "rag", "hybrid"];
+
+export const DEFAULT_SETTINGS = {
+  mode: "hybrid",
+  activeScript: "default",
+  scriptDirectThreshold: 0.8,
+  ragTopK: 4,
+  memoryTurns: 2,
+  memoryWindowSec: 25,
+  listenGate: config.listenGate || "wakeword",
+  presenceMinFace: 0.15,
+  presenceOnSec: 1,
+  presenceOffSec: 5,
+  presenceGreet: true,
+  wakeWords: ["น้องบอท", "น้องบอด", "น้องบอส", "น้องบ็อท"],
+  wakeMatch: 0.75,
+  wakeAck: "ครับ ว่ายังไงครับ",
+  wakeWindowSec: 10,
+  idleHint: "เรียก 'น้องบอท' แล้วถามได้เลยครับ",
+  temperature: 0.6,
+  voiceName: "",
+  rate: 1,
+  pitch: 1,
+  greeting: "สวัสดีครับ มีอะไรให้น้องบอทช่วยไหมครับ",
+  greetingEmotion: "happy",
+};
+
+const FIELD_SPECS = {
+  mode: { type: "enum", values: MODES },
+  activeScript: { type: "string", pattern: /^[a-z0-9-]{1,40}$/ },
+  scriptDirectThreshold: { type: "number", min: 0, max: 1 },
+  ragTopK: { type: "integer", min: 1, max: 20 },
+  memoryTurns: { type: "integer", min: 0, max: 10 },
+  memoryWindowSec: { type: "number", min: 1, max: 600 },
+  listenGate: { type: "enum", values: LISTEN_GATES },
+  presenceMinFace: { type: "number", min: 0, max: 1 },
+  presenceOnSec: { type: "number", min: 0, max: 60 },
+  presenceOffSec: { type: "number", min: 0, max: 120 },
+  presenceGreet: { type: "boolean" },
+  wakeWords: { type: "stringArray", min: 1, max: 20 },
+  wakeMatch: { type: "number", min: 0, max: 1 },
+  wakeAck: { type: "string", maxLen: 200 },
+  wakeWindowSec: { type: "number", min: 0, max: 120 },
+  idleHint: { type: "string", maxLen: 200 },
+  temperature: { type: "number", min: 0, max: 2 },
+  voiceName: { type: "string", maxLen: 200, allowEmpty: true },
+  rate: { type: "number", min: 0.1, max: 3 },
+  pitch: { type: "number", min: 0, max: 2 },
+  greeting: { type: "string", maxLen: 300 },
+  greetingEmotion: { type: "enum", values: EMOTIONS },
+};
+
+function validateField(key, value) {
+  const spec = FIELD_SPECS[key];
+  if (!spec) return `ไม่รู้จักช่อง ${key}`;
+  switch (spec.type) {
+    case "enum":
+      if (typeof value !== "string" || !spec.values.includes(value)) {
+        return `${key} ต้องเป็นหนึ่งใน ${spec.values.join(", ")}`;
+      }
+      break;
+    case "string":
+      if (typeof value !== "string") return `${key} ต้องเป็นข้อความ`;
+      if (!spec.allowEmpty && value.length === 0) return `${key} ต้องไม่เป็นค่าว่าง`;
+      if (spec.maxLen && value.length > spec.maxLen) return `${key} ยาวเกินไป`;
+      if (spec.pattern && !spec.pattern.test(value)) return `${key} รูปแบบไม่ถูกต้อง`;
+      break;
+    case "number":
+      if (typeof value !== "number" || Number.isNaN(value)) return `${key} ต้องเป็นตัวเลข`;
+      if (value < spec.min || value > spec.max) return `${key} ต้องอยู่ระหว่าง ${spec.min}-${spec.max}`;
+      break;
+    case "integer":
+      if (typeof value !== "number" || !Number.isInteger(value)) return `${key} ต้องเป็นจำนวนเต็ม`;
+      if (value < spec.min || value > spec.max) return `${key} ต้องอยู่ระหว่าง ${spec.min}-${spec.max}`;
+      break;
+    case "boolean":
+      if (typeof value !== "boolean") return `${key} ต้องเป็น true/false`;
+      break;
+    case "stringArray":
+      if (!Array.isArray(value) || value.some((v) => typeof v !== "string" || !v.trim())) {
+        return `${key} ต้องเป็นลิสต์ข้อความ`;
+      }
+      if (value.length < spec.min || value.length > spec.max) {
+        return `${key} ต้องมี ${spec.min}-${spec.max} รายการ`;
+      }
+      break;
+    default:
+      return `${key} ไม่ถูกต้อง`;
+  }
+  return null;
+}
+
+/** ตรวจ partial settings: คืน {errors:string[]} ช่องไม่รู้จัก/ผิดชนิด/นอกช่วง จะถูกรวบรวมไว้ */
+export function validatePartialSettings(partial) {
+  const errors = [];
+  if (typeof partial !== "object" || partial === null || Array.isArray(partial)) {
+    return { errors: ["รูปแบบข้อมูลไม่ถูกต้อง"] };
+  }
+  for (const key of Object.keys(partial)) {
+    if (!(key in FIELD_SPECS)) {
+      errors.push(`ไม่รู้จักช่อง ${key}`);
+      continue;
+    }
+    const err = validateField(key, partial[key]);
+    if (err) errors.push(err);
+  }
+  return { errors };
+}
+
+function settingsPath() {
+  return path.join(config.dataDir, "settings.json");
+}
+
+export function loadSettings() {
+  const file = settingsPath();
+  let loaded = {};
+  try {
+    if (fs.existsSync(file)) {
+      loaded = JSON.parse(fs.readFileSync(file, "utf8"));
+    }
+  } catch {
+    loaded = {};
+  }
+  return { ...DEFAULT_SETTINGS, ...loaded };
+}
+
+export function saveSettings(settings) {
+  const dir = config.dataDir;
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(settingsPath(), JSON.stringify(settings, null, 2), "utf8");
+  return settings;
+}
+
+export default { DEFAULT_SETTINGS, validatePartialSettings, loadSettings, saveSettings };

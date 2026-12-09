@@ -1,0 +1,443 @@
+// จัดการการเชื่อมต่อ display / operator, กระจายข้อความ (ข้อ 6, 15.3)
+import { v4 as uuid } from "uuid";
+import config from "./config.js";
+import * as gate from "./gate.js";
+import * as presenceMod from "./presence.js";
+import * as memory from "./memory.js";
+import * as brain from "./brain.js";
+import { readScript } from "./store/scripts.js";
+import { saveSettings, validatePartialSettings, EMOTIONS } from "./store/settings.js";
+import { logEvent } from "./logger.js";
+
+const MAX_TEXT_BYTES = 64 * 1024;
+const MAX_FRAME_BYTES = 64 * 1024;
+const MAX_USER_TEXT_CHARS = 500;
+const VALID_DISPLAY_STATES = ["connecting", "idle", "listening", "thinking", "speaking", "error"];
+
+function needsPresence(mode) {
+  return mode === "presence" || mode === "presence+wakeword";
+}
+
+export function createHub({ getSettings, setSettings }) {
+  const displays = new Map(); // displayId -> doc
+  const operators = new Set();
+  const abortControllers = new Map(); // displayId -> AbortController (ไม่ได้ใช้ fetch abort จริงจัง แต่ไว้ตัดการประมวลผลค้าง)
+  const wakeTraining = { enabled: false, timer: null, until: null };
+
+  function settings() {
+    return getSettings();
+  }
+
+  function send(ws, type, data) {
+    if (!ws || ws.readyState !== ws.OPEN) return;
+    try {
+      ws.send(JSON.stringify({ type, ...data }));
+    } catch {
+      // เชื่อมต่อหลุดไปแล้ว
+    }
+  }
+
+  function broadcastOperators(type, data) {
+    for (const ws of operators) send(ws, type, data);
+  }
+
+  function attentionPayload(gateState, explicitOn) {
+    const on = explicitOn !== undefined ? explicitOn : gate.isEarOpen(gateState);
+    if (!on) return { on: false, until: null };
+    const until = gateState.openUntil && gateState.openUntil > Date.now() ? gateState.openUntil : Date.now();
+    return { on: true, until };
+  }
+
+  function displaysSummary() {
+    return [...displays.values()].map((d) => ({
+      displayId: d.displayId,
+      online: d.ws.readyState === d.ws.OPEN,
+      state: d.state,
+      voices: d.voices,
+      attention: attentionPayload(d.gateState),
+      presence: needsPresence(settings().listenGate) ? presenceMod.getPresence(d.displayId) : null,
+      ignoredCount: d.gateState.ignoredCount,
+      visionOk: presenceMod.getPresence(d.displayId).visionOk,
+    }));
+  }
+
+  function broadcastDisplays() {
+    broadcastOperators("displays", { displays: displaysSummary() });
+  }
+
+  function configPayload(s) {
+    return {
+      voiceName: s.voiceName,
+      rate: s.rate,
+      pitch: s.pitch,
+      greeting: s.greeting,
+      greetingEmotion: s.greetingEmotion,
+      listenGate: s.listenGate,
+      idleHint: s.idleHint,
+    };
+  }
+
+  function cameraPayload(s) {
+    return { enabled: needsPresence(s.listenGate), fps: 2, width: 320, height: 240, quality: 0.6 };
+  }
+
+  function sendInitialToDisplay(doc) {
+    const s = settings();
+    send(doc.ws, "config", configPayload(s));
+    send(doc.ws, "camera", cameraPayload(s));
+    send(doc.ws, "attention", attentionPayload(doc.gateState));
+    send(doc.ws, "listening", { enabled: doc.listening !== false });
+  }
+
+  /** เรียกจาก REST เมื่อ settings เปลี่ยน: กระจาย config/camera/attention/settings ใหม่ */
+  function broadcastSettingsChanged() {
+    const s = settings();
+    for (const doc of displays.values()) {
+      send(doc.ws, "config", configPayload(s));
+      send(doc.ws, "camera", cameraPayload(s));
+      send(doc.ws, "attention", attentionPayload(doc.gateState));
+    }
+    broadcastOperators("settings", s);
+    broadcastDisplays();
+  }
+
+  function getOrCreateDisplay(ws, displayId, voices) {
+    let doc = displays.get(displayId);
+    if (!doc) {
+      doc = {
+        displayId,
+        ws,
+        voices: voices || [],
+        state: "idle",
+        gateState: gate.createGateState(),
+        listening: true,
+        speaking: false,
+        lastVisionOk: presenceMod.getPresence(displayId).visionOk,
+      };
+      displays.set(displayId, doc);
+    } else {
+      doc.ws = ws;
+      if (voices) doc.voices = voices;
+    }
+    return doc;
+  }
+
+  function targetDisplays(displayId) {
+    if (displayId) {
+      const d = displays.get(displayId);
+      return d ? [d] : [];
+    }
+    return [...displays.values()];
+  }
+
+  /**
+   * ตั้งค่าที่ใช้จริงสำหรับด่านเปิดหูของเครื่องแสดงนี้: ถ้าโหมดต้องใช้ presence
+   * (presence หรือ presence+wakeword) แต่ vision ใช้งานไม่ได้ (ไม่ได้ตั้ง VISION_URL
+   * หรือเรียกไม่ติด) ให้ถอยไปทำงานแบบ wakeword ล้วนๆ ชั่วคราว (ข้อ 9.5 ข., 15.2)
+   */
+  function effectiveSettingsFor(displayId) {
+    const s = settings();
+    if (needsPresence(s.listenGate) && !presenceMod.getPresence(displayId).visionOk) {
+      return { ...s, listenGate: "wakeword" };
+    }
+    return s;
+  }
+
+  async function handleQuestion(doc, id, text) {
+    const s = settings();
+    send(doc.ws, "attention", attentionPayload(doc.gateState, true));
+    broadcastOperators("event", { displayId: doc.displayId, kind: "user_text", text, at: Date.now() });
+    send(doc.ws, "thinking", { id });
+
+    const controller = { aborted: false };
+    const prev = abortControllers.get(doc.displayId);
+    if (prev) prev.aborted = true;
+    abortControllers.set(doc.displayId, controller);
+
+    try {
+      const resolved = await memory.resolveQuestion(doc.displayId, text, s);
+      if (controller.aborted) return;
+      if (resolved.rewritten) {
+        broadcastOperators("event", {
+          displayId: doc.displayId,
+          kind: "rewrite",
+          text: resolved.rewritten,
+          at: Date.now(),
+        });
+      }
+      const result = await brain.answerQuestion({ text: resolved.standalone, settings: s });
+      if (controller.aborted) return;
+      memory.commitTurn(doc.displayId, resolved.standalone, result.entryId, s);
+
+      send(doc.ws, "say", { id, reply: result.reply, emotion: result.emotion, source: result.source });
+      broadcastOperators("event", {
+        displayId: doc.displayId,
+        kind: result.error ? "error" : "say",
+        text: result.reply,
+        emotion: result.emotion,
+        source: result.source,
+        at: Date.now(),
+      });
+      broadcastOperators("retrieval", { displayId: doc.displayId, id, ...result.retrieval });
+      logEvent({ displayId: doc.displayId, kind: "say", text: resolved.standalone, reply: result.reply, source: result.source });
+    } catch (err) {
+      if (!controller.aborted) {
+        send(doc.ws, "error", { id, message: "เกิดข้อผิดพลาดในการตอบ ลองใหม่อีกครั้งนะครับ" });
+      }
+    }
+  }
+
+  function handleUserText(doc, data) {
+    const text = typeof data.text === "string" ? data.text.slice(0, MAX_USER_TEXT_CHARS) : "";
+    if (!text.trim()) return;
+    const id = data.id || uuid();
+    const s = settings();
+
+    if (wakeTraining.enabled) {
+      broadcastOperators("raw_heard", { displayId: doc.displayId, text, at: Date.now() });
+    }
+
+    const present = presenceMod.getPresence(doc.displayId).present;
+    const decision = gate.decide(doc.gateState, { text, isFinal: true, settings: effectiveSettingsFor(doc.displayId), present });
+    broadcastDisplays();
+
+    if (decision.action === "discard") return;
+
+    if (decision.action === "wake_ack") {
+      gate.openBareAckWindow(doc.gateState);
+      send(doc.ws, "attention", attentionPayload(doc.gateState));
+      send(doc.ws, "say", { id, reply: s.wakeAck, emotion: "happy", source: "wake" });
+      broadcastOperators("event", { displayId: doc.displayId, kind: "say", text: s.wakeAck, emotion: "happy", source: "wake", at: Date.now() });
+      return;
+    }
+
+    // action === 'question'
+    handleQuestion(doc, id, decision.text);
+  }
+
+  function handleInterim(doc, data) {
+    const text = typeof data.text === "string" ? data.text : "";
+    if (!text) return;
+    const present = presenceMod.getPresence(doc.displayId).present;
+    const decision = gate.decide(doc.gateState, { text, isFinal: false, settings: effectiveSettingsFor(doc.displayId), present });
+    if (decision.action !== "discard") {
+      send(doc.ws, "attention", attentionPayload(doc.gateState, true));
+    }
+    if (gate.isEarOpen(doc.gateState)) {
+      broadcastOperators("event", { displayId: doc.displayId, kind: "interim", text, at: Date.now() });
+    }
+  }
+
+  async function handleBinaryFrame(doc, buffer) {
+    if (buffer.length > MAX_FRAME_BYTES) return;
+    const s = settings();
+    if (!needsPresence(s.listenGate)) return;
+    const result = await presenceMod.handleFrame(doc.displayId, buffer, s, doc.speaking);
+    if (!result) return;
+    if (result.changed) {
+      if (result.present) {
+        if (s.presenceGreet) {
+          const id = uuid();
+          send(doc.ws, "say", { id, reply: s.greeting, emotion: s.greetingEmotion, source: "greeting" });
+          broadcastOperators("event", { displayId: doc.displayId, kind: "say", text: s.greeting, emotion: s.greetingEmotion, source: "greeting", at: Date.now() });
+        }
+      } else {
+        gate.closeEar(doc.gateState);
+        memory.reset(doc.displayId);
+        broadcastOperators("event", { displayId: doc.displayId, kind: "memory_reset", at: Date.now() });
+      }
+      broadcastDisplays();
+    }
+  }
+
+  function handleOperatorMessage(ws, data) {
+    switch (data.type) {
+      case "manual_say": {
+        const s = settings();
+        let reply, emotion;
+        if (data.entryId) {
+          const script = readScript(s.activeScript);
+          const entry = script?.entries?.find((e) => e.id === data.entryId);
+          if (!entry) {
+            send(ws, "error", { message: "ไม่พบรายการสคริปต์นี้" });
+            return;
+          }
+          reply = entry.answers[Math.floor(Math.random() * entry.answers.length)];
+          emotion = entry.emotion;
+        } else {
+          reply = String(data.text || "").slice(0, 400).trim();
+          emotion = data.emotion === undefined ? "neutral" : data.emotion;
+          if (!EMOTIONS.includes(emotion)) {
+            send(ws, "error", { message: "emotion ไม่ถูกต้อง" });
+            return;
+          }
+          if (!reply) {
+            send(ws, "error", { message: "ต้องระบุข้อความที่จะพูด" });
+            return;
+          }
+        }
+        for (const doc of targetDisplays(data.displayId)) {
+          const id = uuid();
+          send(doc.ws, "say", { id, reply, emotion, source: "manual" });
+          broadcastOperators("event", { displayId: doc.displayId, kind: "say", text: reply, emotion, source: "manual", at: Date.now() });
+        }
+        break;
+      }
+      case "stop":
+        for (const doc of targetDisplays(data.displayId)) send(doc.ws, "stop", {});
+        break;
+      case "set_listening":
+        for (const doc of targetDisplays(data.displayId)) {
+          doc.listening = !!data.enabled;
+          send(doc.ws, "listening", { enabled: doc.listening });
+        }
+        break;
+      case "reset_memory":
+        for (const doc of targetDisplays(data.displayId)) {
+          memory.reset(doc.displayId);
+          broadcastOperators("event", { displayId: doc.displayId, kind: "memory_reset", at: Date.now() });
+        }
+        break;
+      case "set_mode": {
+        const { errors } = validatePartialSettings({ mode: data.mode });
+        if (errors.length > 0) {
+          send(ws, "error", { message: "โหมดไม่ถูกต้อง" });
+          break;
+        }
+        const s = { ...settings(), mode: data.mode };
+        setSettings(s);
+        saveSettings(s);
+        broadcastSettingsChanged();
+        break;
+      }
+      case "wake_training": {
+        wakeTraining.enabled = !!data.enabled;
+        if (wakeTraining.timer) clearTimeout(wakeTraining.timer);
+        if (wakeTraining.enabled) {
+          wakeTraining.until = Date.now() + 120000;
+          wakeTraining.timer = setTimeout(() => {
+            wakeTraining.enabled = false;
+            wakeTraining.until = null;
+            broadcastOperators("wake_training", { enabled: false, until: null });
+          }, 120000);
+        } else {
+          wakeTraining.until = null;
+        }
+        broadcastOperators("wake_training", { enabled: wakeTraining.enabled, until: wakeTraining.until });
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  function attach(wss) {
+    wss.on("connection", (ws) => {
+      ws.isAlive = true;
+      ws.on("message", (raw, isBinary) => {
+        if (isBinary) {
+          if (ws.role === "display" && ws.displayId) {
+            const doc = displays.get(ws.displayId);
+            if (doc) handleBinaryFrame(doc, raw);
+          }
+          return;
+        }
+        if (raw.length > MAX_TEXT_BYTES) return;
+        let data;
+        try {
+          data = JSON.parse(raw.toString("utf8"));
+        } catch {
+          return;
+        }
+        if (!data || typeof data.type !== "string") return;
+
+        if (data.type === "hello") {
+          if (data.role === "display") {
+            const displayId = typeof data.displayId === "string" && data.displayId ? data.displayId : "display-1";
+            ws.role = "display";
+            ws.displayId = displayId;
+            const doc = getOrCreateDisplay(ws, displayId, data.voices);
+            sendInitialToDisplay(doc);
+            broadcastDisplays();
+          } else if (data.role === "operator") {
+            if (data.pin !== config.operatorPin) {
+              send(ws, "error", { message: "รหัส PIN ไม่ถูกต้อง" });
+              ws.close(4001, "invalid pin");
+              return;
+            }
+            ws.role = "operator";
+            operators.add(ws);
+            send(ws, "hello_ok", { settings: settings() });
+            send(ws, "displays", { displays: displaysSummary() });
+          }
+          return;
+        }
+
+        if (ws.role === "display" && ws.displayId) {
+          const doc = displays.get(ws.displayId);
+          if (!doc) return;
+          switch (data.type) {
+            case "state":
+              if (!VALID_DISPLAY_STATES.includes(data.state)) break;
+              doc.state = data.state;
+              doc.speaking = data.state === "speaking";
+              broadcastDisplays();
+              break;
+            case "stt_interim":
+              handleInterim(doc, data);
+              break;
+            case "user_text":
+              handleUserText(doc, data);
+              break;
+            case "speech_done":
+              memory.noteSpeechDone(doc.displayId);
+              gate.openWakeWindow(doc.gateState, settings());
+              send(doc.ws, "attention", attentionPayload(doc.gateState));
+              broadcastDisplays();
+              break;
+            case "speech_error":
+              broadcastOperators("event", { displayId: doc.displayId, kind: "error", text: data.message, at: Date.now() });
+              break;
+            default:
+              break;
+          }
+          return;
+        }
+
+        if (ws.role === "operator") {
+          handleOperatorMessage(ws, data);
+        }
+      });
+
+      ws.on("close", () => {
+        operators.delete(ws);
+        if (ws.role === "display" && ws.displayId) {
+          broadcastDisplays();
+        }
+      });
+    });
+  }
+
+  // ตรวจทุก ~2 วิว่า visionOk ของแต่ละเครื่องแสดงเปลี่ยนไปหรือไม่ (เช่น ไม่มีเฟรมส่งมาเกิน 5 วิ
+  // ทำให้ค่า visionOk เปลี่ยนจาก true -> false โดยไม่มี event อื่นมากระตุ้นการ broadcast)
+  // จำเป็นเพราะ visionOk คำนวณจากเวลาปัจจุบันเทียบกับเวลาตรวจสำเร็จล่าสุด (presence.js)
+  const visionWatchTimer = setInterval(() => {
+    const mode = settings().listenGate;
+    if (!needsPresence(mode)) return;
+    let anyChanged = false;
+    for (const doc of displays.values()) {
+      const visionOk = presenceMod.getPresence(doc.displayId).visionOk;
+      if (doc.lastVisionOk !== visionOk) {
+        doc.lastVisionOk = visionOk;
+        anyChanged = true;
+      }
+    }
+    if (anyChanged) broadcastDisplays();
+  }, 2000);
+  // ไม่ให้ timer นี้ถ่วงไม่ให้โปรเซสจบ (สำคัญตอนรันเทส/สคริปต์สั้นๆ)
+  if (typeof visionWatchTimer.unref === "function") visionWatchTimer.unref();
+
+  return { attach, broadcastSettingsChanged, displaysSummary };
+}
+
+export default { createHub };

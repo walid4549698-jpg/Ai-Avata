@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>แผงผู้ควบคุม — น้องบอท</title>
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <div id="pin-screen" class="pin-screen">
+    <form id="pin-form" class="pin-form">
+      <h1>แผงผู้ควบคุม</h1>
+      <label for="pin-input">รหัส PIN</label>
+      <input id="pin-input" name="pin" type="password" inputmode="numeric" autocomplete="off" required>
+      <p id="pin-error" class="error-text" role="alert" hidden></p>
+      <button type="submit">เข้าสู่ระบบ</button>
+    </form>
+  </div>
+
+  <div id="app" class="app" hidden>
+    <header class="topbar">
+      <h1>แผงผู้ควบคุม</h1>
+      <div class="health" id="health-panel">
+        <span id="health-llm" class="pill pill-unknown">LLM: -</span>
+        <span id="health-vision" class="pill pill-unknown">กล้องตรวจใบหน้า: -</span>
+        <span id="health-index" class="pill pill-unknown">ดัชนี: -</span>
+      </div>
+      <button id="logout-btn" type="button" class="link-btn">ออกจากระบบ</button>
+    </header>
+
+    <nav class="tabs" aria-label="หัวข้อ">
+      <button class="tab-btn active" data-tab="monitor" type="button">ติดตามสถานะ</button>
+      <button class="tab-btn" data-tab="settings" type="button">ตั้งค่า</button>
+      <button class="tab-btn" data-tab="scripts" type="button">สคริปต์ / พูดเอง</button>
+      <button class="tab-btn" data-tab="wake" type="button">ฝึกคำเรียก</button>
+    </nav>
+
+    <section id="tab-monitor" class="tab-panel active">
+      <div class="panel">
+        <h2>เครื่องแสดง</h2>
+        <table class="data-table" id="displays-table">
+          <thead>
+            <tr>
+              <th>เครื่อง</th><th>สถานะ</th><th>ออนไลน์</th><th>หูเปิด</th>
+              <th>มีคน</th><th>สัดส่วนหน้า</th><th>ไม่ได้เรียก</th><th>vision</th><th>ควบคุม</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+
+      <div class="panel">
+        <h2>บทสนทนาสด</h2>
+        <div id="transcript" class="transcript" aria-live="polite"></div>
+      </div>
+
+      <div class="panel">
+        <h2>ผลการค้น (retrieval)</h2>
+        <div id="retrieval-view" class="retrieval-view">ยังไม่มีข้อมูล</div>
+      </div>
+    </section>
+
+    <section id="tab-settings" class="tab-panel">
+      <div class="panel">
+        <h2>โหมดสมอง</h2>
+        <div class="row">
+          <label><input type="radio" name="mode" value="script"> script</label>
+          <label><input type="radio" name="mode" value="rag"> rag</label>
+          <label><input type="radio" name="mode" value="hybrid"> hybrid</label>
+        </div>
+      </div>
+
+      <form id="settings-form" class="panel settings-form">
+        <h2>การตั้งค่า</h2>
+
+        <fieldset>
+          <legend>ด่านเปิดหู</legend>
+          <label>listenGate
+            <select name="listenGate">
+              <option value="wakeword">wakeword</option>
+              <option value="presence">presence</option>
+              <option value="presence+wakeword">presence+wakeword</option>
+              <option value="always">always</option>
+            </select>
+          </label>
+        </fieldset>
+
+        <fieldset>
+          <legend>เสียงพูด</legend>
+          <label>เสียง (voiceName)
+            <select name="voiceName" id="voice-select"></select>
+          </label>
+          <label>ความเร็ว (rate)
+            <input type="number" step="0.1" min="0.5" max="2" name="rate">
+          </label>
+          <label>ระดับเสียง (pitch)
+            <input type="number" step="0.1" min="0" max="2" name="pitch">
+          </label>
+        </fieldset>
+
+        <fieldset>
+          <legend>คำเรียก (wake word)</legend>
+          <div id="wake-words-list" class="wake-words-list"></div>
+          <div class="row">
+            <input id="wake-word-input" type="text" placeholder="เพิ่มคำเรียก">
+            <button type="button" id="add-wake-word-btn">เพิ่ม</button>
+          </div>
+          <label>wakeMatch (ความคล้ายขั้นต่ำ)
+            <input type="number" step="0.01" min="0" max="1" name="wakeMatch">
+          </label>
+          <label>wakeWindowSec
+            <input type="number" step="1" min="0" name="wakeWindowSec">
+          </label>
+          <label>wakeAck
+            <input type="text" name="wakeAck">
+          </label>
+        </fieldset>
+
+        <fieldset>
+          <legend>ความจำ</legend>
+          <label>memoryWindowSec
+            <input type="number" step="1" min="0" name="memoryWindowSec">
+          </label>
+          <label>memoryTurns
+            <input type="number" step="1" min="0" name="memoryTurns">
+          </label>
+        </fieldset>
+
+        <fieldset>
+          <legend>การตรวจคนหน้าจอ (presence)</legend>
+          <label>presenceMinFace
+            <input type="number" step="0.01" min="0" max="1" name="presenceMinFace">
+          </label>
+          <label>presenceOnSec
+            <input type="number" step="0.1" min="0" name="presenceOnSec">
+          </label>
+          <label>presenceOffSec
+            <input type="number" step="0.1" min="0" name="presenceOffSec">
+          </label>
+          <label><input type="checkbox" name="presenceGreet"> ทักทายเมื่อมีคนเดินเข้ามา (presenceGreet)</label>
+        </fieldset>
+
+        <fieldset>
+          <legend>คำทักทาย / ข้อความรอ</legend>
+          <label>greeting
+            <input type="text" name="greeting">
+          </label>
+          <label>greetingEmotion
+            <select name="greetingEmotion">
+              <option value="neutral">neutral</option>
+              <option value="happy">happy</option>
+              <option value="surprised">surprised</option>
+              <option value="sad">sad</option>
+            </select>
+          </label>
+          <label>idleHint
+            <input type="text" name="idleHint">
+          </label>
+        </fieldset>
+
+        <fieldset>
+          <legend>อื่นๆ</legend>
+          <label>scriptDirectThreshold
+            <input type="number" step="0.01" min="0" max="1" name="scriptDirectThreshold">
+          </label>
+          <label>ragTopK
+            <input type="number" step="1" min="1" name="ragTopK">
+          </label>
+          <label>temperature
+            <input type="number" step="0.1" min="0" max="2" name="temperature">
+          </label>
+          <label>activeScript
+            <input type="text" name="activeScript">
+          </label>
+        </fieldset>
+
+        <p id="settings-error" class="error-text" role="alert" hidden></p>
+        <p id="settings-saved" class="success-text" role="status" hidden>บันทึกแล้ว</p>
+        <button type="submit">บันทึกการตั้งค่า</button>
+      </form>
+    </section>
+
+    <section id="tab-scripts" class="tab-panel">
+      <div class="panel">
+        <h2>ควบคุมด่วน</h2>
+        <div class="row">
+          <label>เครื่องแสดงเป้าหมาย
+            <select id="target-display"><option value="">ทุกเครื่อง</option></select>
+          </label>
+          <button type="button" id="stop-btn">หยุดพูด</button>
+          <button type="button" id="reset-memory-btn">ล้างความจำ</button>
+          <label><input type="checkbox" id="listening-toggle" checked> เปิดรับเสียง</label>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>พูดข้อความเอง</h2>
+        <div class="row">
+          <input id="free-text-input" type="text" placeholder="พิมพ์ข้อความที่จะให้พูด">
+          <select id="free-text-emotion">
+            <option value="neutral">neutral</option>
+            <option value="happy">happy</option>
+            <option value="surprised">surprised</option>
+            <option value="sad">sad</option>
+          </select>
+          <button type="button" id="free-text-send">▶ พูด</button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>รายการสคริปต์</h2>
+        <input id="script-search" type="search" placeholder="ค้นหาคำถาม/หมวด">
+        <div id="script-entries" class="script-entries"></div>
+      </div>
+    </section>
+
+    <section id="tab-wake" class="tab-panel">
+      <div class="panel">
+        <h2>โหมดฝึกคำเรียก</h2>
+        <div class="row">
+          <button type="button" id="wake-training-toggle">เปิดโหมดฝึกคำเรียก</button>
+          <span id="wake-training-countdown"></span>
+        </div>
+        <p class="hint">เปิดแล้วให้คนพูดชื่อซ้ำ ๆ ระบบจะแสดงข้อความดิบที่ถอดได้ กดเพิ่มเป็นคำเรียกสำรองได้ทันที (ปิดเองหลัง 2 นาที)</p>
+        <div id="raw-heard-list" class="raw-heard-list"></div>
+      </div>
+    </section>
+  </div>
+
+  <script type="module" src="./operator.js"></script>
+</body>
+</html>

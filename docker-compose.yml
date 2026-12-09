@@ -1,0 +1,21 @@
+services:
+  avatar-server:
+    build: ./server
+    ports:
+      - "8080:8080"
+    env_file: .env
+    environment:            # ทับค่าใน .env — ในคอนเทนเนอร์ต้องชี้ไปที่ volume เสมอ
+      DATA_DIR: /app/data
+      PUBLIC_DIR: /app/public
+    volumes:
+      - ./data:/app/data
+      - ./public:/app/public:ro
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on: [vision]
+    restart: unless-stopped
+
+  vision:
+    build: ./vision
+    expose: ["8000"]
+    restart: unless-stopped

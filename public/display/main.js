@@ -1,0 +1,329 @@
+// public/display/main.js
+// state machine หลักของหน้าเครื่องแสดง (ข้อ 5, 6.1, 6.2, 9.5, 10, 15.1, 15.3, 15.5)
+// หน้านี้ไม่มีปุ่มควบคุมใด ๆ ทั้งหมดถูกสั่งมาจากเครื่องทำงาน
+
+import * as ws from "./ws-client.js";
+import * as stt from "./stt.js";
+import * as tts from "./tts.js";
+import * as avatar from "./avatar.js";
+import * as camera from "./camera.js";
+import { EMOTIONS } from "../shared/svg-avatar.js";
+
+const params = new URLSearchParams(location.search);
+const displayId = params.get("id") || "display-1";
+
+const avatarImg = document.getElementById("avatar");
+const subtitleEl = document.getElementById("subtitle");
+const idleHintEl = document.getElementById("idle-hint");
+const glowEl = document.getElementById("glow");
+const connectingBanner = document.getElementById("connecting");
+const listeningOffBanner = document.getElementById("listening-off");
+const voiceWarning = document.getElementById("voice-warning");
+const tapOverlay = document.getElementById("tap-overlay");
+
+avatar.init(avatarImg);
+
+function uuid() {
+  if (window.crypto && typeof window.crypto.randomUUID === "function") {
+    return window.crypto.randomUUID();
+  }
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === "x" ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
+function normalizeEmotion(e) {
+  return EMOTIONS.includes(e) ? e : "neutral";
+}
+
+let config = {
+  voiceName: "",
+  rate: 1,
+  pitch: 1,
+  greeting: "",
+  greetingEmotion: "neutral",
+  listenGate: "wakeword",
+  idleHint: 'เรียก "น้องบอท" แล้วถามได้เลยครับ',
+};
+
+let phase = "connecting"; // connecting | idle | listening | thinking | speaking | error
+let listeningEnabled = true;
+let attentionOn = false;
+let currentEmotion = "neutral";
+let mouthOpen = false;
+let micBusy = false;
+
+let resumeTimer = null;
+let emotionHoldTimer = null;
+let errorTimer = null;
+
+function keyFor(p, emotion, open) {
+  switch (p) {
+    case "connecting":
+      return "neutral_closed";
+    case "idle":
+      return `${emotion}_closed`;
+    case "listening":
+      return "neutral_closed";
+    case "thinking":
+      return "thinking";
+    case "speaking":
+      return `${emotion}_${open ? "open" : "closed"}`;
+    case "error":
+      return "sad_closed";
+    default:
+      return "neutral_closed";
+  }
+}
+
+function render() {
+  const key = keyFor(phase, currentEmotion, mouthOpen);
+  avatar.showKey(key);
+  avatarImg.classList.toggle("faded", phase === "connecting");
+  avatarImg.classList.toggle("breathing", phase === "idle");
+  glowEl.hidden = phase !== "listening";
+  idleHintEl.hidden = phase !== "idle";
+  idleHintEl.textContent = config.idleHint || "";
+  connectingBanner.hidden = phase !== "connecting";
+}
+
+function setMouth(open) {
+  mouthOpen = open;
+  if (phase === "speaking" || phase === "error") render();
+}
+
+function updateMic() {
+  if (!listeningEnabled) {
+    stt.stop();
+    listeningOffBanner.hidden = false;
+    return;
+  }
+  listeningOffBanner.hidden = true;
+  if (phase === "thinking" || phase === "speaking" || micBusy) {
+    stt.stop();
+  } else {
+    stt.start();
+  }
+}
+
+function setPhase(next) {
+  const changed = phase !== next;
+  phase = next;
+  updateMic();
+  render();
+  if (changed && ws.isOpen()) {
+    ws.send({ type: "state", state: next });
+  }
+}
+
+function onSpeechEnded() {
+  micBusy = true;
+  clearTimeout(resumeTimer);
+  resumeTimer = setTimeout(() => {
+    micBusy = false;
+    updateMic();
+  }, 600);
+}
+
+function scheduleEmotionReset() {
+  clearTimeout(emotionHoldTimer);
+  emotionHoldTimer = setTimeout(() => {
+    currentEmotion = "neutral";
+    render();
+  }, 2000);
+}
+
+function applyConfig() {
+  idleHintEl.textContent = config.idleHint || "";
+  voiceWarning.hidden = tts.hasThaiVoice();
+  render();
+}
+
+function handleThinking() {
+  subtitleEl.textContent = "";
+  setPhase("thinking");
+}
+
+function handleSay(msg) {
+  currentEmotion = normalizeEmotion(msg.emotion);
+  subtitleEl.textContent = msg.reply || "";
+  setPhase("speaking");
+  tts.speak(
+    msg.id,
+    msg.reply || "",
+    { voiceName: config.voiceName, rate: config.rate, pitch: config.pitch, onMouth: setMouth },
+    {
+      onDone: (id) => {
+        ws.send({ type: "speech_done", id });
+        setMouth(false);
+        setPhase(attentionOn ? "listening" : "idle");
+        onSpeechEnded();
+        scheduleEmotionReset();
+      },
+      onError: (id, message) => {
+        ws.send({ type: "speech_error", id, message });
+        setMouth(false);
+        setPhase(attentionOn ? "listening" : "idle");
+        onSpeechEnded();
+        scheduleEmotionReset();
+      },
+    }
+  );
+}
+
+function handleStop() {
+  tts.stop();
+  subtitleEl.textContent = "";
+  setMouth(false);
+  onSpeechEnded();
+  setPhase(attentionOn ? "listening" : "idle");
+}
+
+function finishError() {
+  clearTimeout(errorTimer);
+  errorTimer = setTimeout(() => {
+    currentEmotion = "neutral";
+    setPhase(attentionOn ? "listening" : "idle");
+  }, 500);
+}
+
+function handleError(msg) {
+  currentEmotion = "sad";
+  subtitleEl.textContent = msg.message || "";
+  setPhase("error");
+
+  const text = msg.message || "";
+  if (text) {
+    tts.speak(
+      msg.id || uuid(),
+      text,
+      { voiceName: config.voiceName, rate: config.rate, pitch: config.pitch, onMouth: setMouth },
+      {
+        onDone: () => {
+          setMouth(false);
+          onSpeechEnded();
+          finishError();
+        },
+        onError: () => {
+          setMouth(false);
+          onSpeechEnded();
+          finishError();
+        },
+      }
+    );
+  } else {
+    setTimeout(finishError, 3000);
+  }
+}
+
+function handleMessage(msg) {
+  if (!msg || typeof msg.type !== "string") return;
+  switch (msg.type) {
+    case "config":
+      config = { ...config, ...msg };
+      delete config.type;
+      applyConfig();
+      break;
+    case "camera":
+      if (msg.enabled) {
+        camera.enable(msg, (blob) => ws.sendBinary(blob));
+      } else {
+        camera.disable();
+      }
+      break;
+    case "attention":
+      attentionOn = !!msg.on;
+      if (phase !== "thinking" && phase !== "speaking" && phase !== "error") {
+        setPhase(attentionOn ? "listening" : "idle");
+      } else {
+        render();
+      }
+      break;
+    case "thinking":
+      handleThinking();
+      break;
+    case "say":
+      handleSay(msg);
+      break;
+    case "stop":
+      handleStop();
+      break;
+    case "listening":
+      listeningEnabled = !!msg.enabled;
+      updateMic();
+      break;
+    case "error":
+      handleError(msg);
+      break;
+    default:
+      break;
+  }
+}
+
+function connectWs() {
+  const wsUrl = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`;
+  ws.connect(wsUrl, {
+    onOpen: async () => {
+      connectingBanner.hidden = true;
+      await tts.waitForVoices(1500);
+      const voices = tts.getVoices().map((v) => ({ name: v.name, lang: v.lang }));
+      ws.send({ type: "hello", role: "display", displayId, voices });
+      voiceWarning.hidden = tts.hasThaiVoice();
+      phase = attentionOn ? "listening" : "idle";
+      render();
+      ws.send({ type: "state", state: phase });
+      updateMic();
+    },
+    onMessage: handleMessage,
+    onClose: () => {
+      phase = "connecting";
+      stt.stop();
+      render();
+      connectingBanner.hidden = false;
+    },
+    onReconnecting: () => {
+      connectingBanner.hidden = false;
+    },
+  });
+}
+
+let booted = false;
+function boot() {
+  if (booted) return;
+  booted = true;
+
+  stt.init({
+    onFinal: (text) => {
+      ws.send({ type: "user_text", id: uuid(), text });
+    },
+    onInterim: (text) => {
+      ws.send({ type: "stt_interim", text });
+    },
+    onBlocked: () => {
+      tapOverlay.hidden = false;
+    },
+    onUnsupported: () => {
+      tapOverlay.hidden = false;
+    },
+  });
+
+  avatar.preload().then(render);
+  stt.start();
+  connectWs();
+}
+
+tapOverlay.addEventListener("click", () => {
+  tapOverlay.hidden = true;
+  try {
+    const unlock = new SpeechSynthesisUtterance("");
+    window.speechSynthesis.speak(unlock);
+  } catch (e) {
+    /* noop */
+  }
+  stt.start();
+  updateMic();
+});
+
+boot();

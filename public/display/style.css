@@ -1,0 +1,129 @@
+[hidden] { display: none !important; } /* ให้ hidden ชนะ display ของคลาส */
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background: #0d1b2a;
+  color: #fff;
+  font-family: "Noto Sans Thai", "Segoe UI", sans-serif;
+  overflow: hidden;
+}
+
+#stage {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1.5vh;
+}
+
+.avatar {
+  width: min(60vmin, 420px);
+  height: min(60vmin, 420px);
+  object-fit: contain;
+  image-rendering: -webkit-optimize-contrast;
+}
+
+.avatar.faded {
+  opacity: 0.45;
+}
+
+.avatar.breathing {
+  animation: breathe 3.2s ease-in-out infinite;
+}
+
+@keyframes breathe {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.035); }
+}
+
+.glow {
+  position: absolute;
+  width: min(72vmin, 500px);
+  height: min(72vmin, 500px);
+  border-radius: 50%;
+  box-shadow: 0 0 60px 20px rgba(255, 213, 79, 0.55);
+  animation: pulse-glow 1.6s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes pulse-glow {
+  0%, 100% { box-shadow: 0 0 40px 10px rgba(255, 213, 79, 0.4); }
+  50% { box-shadow: 0 0 80px 30px rgba(255, 213, 79, 0.7); }
+}
+
+.subtitle {
+  max-width: 85vw;
+  min-height: 1.6em;
+  font-size: clamp(1.1rem, 2.6vw, 2rem);
+  text-align: center;
+  padding: 0 1rem;
+  text-shadow: 0 2px 6px rgba(0,0,0,0.6);
+}
+
+.idle-hint {
+  max-width: 85vw;
+  font-size: clamp(0.9rem, 1.8vw, 1.3rem);
+  color: #cfe8ff;
+  text-align: center;
+  opacity: 0.85;
+}
+
+.banner {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  background: rgba(0, 0, 0, 0.65);
+  color: #fff;
+  padding: 0.5rem 1rem;
+  border-radius: 8px;
+  font-size: 0.95rem;
+  z-index: 20;
+}
+
+.banner-warning {
+  top: auto;
+  bottom: 12px;
+  left: 12px;
+  background: rgba(150, 40, 20, 0.85);
+}
+
+#listening-off {
+  top: 54px;
+}
+
+.privacy-badge {
+  position: fixed;
+  bottom: 10px;
+  right: 10px;
+  margin: 0;
+  background: rgba(255, 255, 255, 0.12);
+  color: #e6f0ff;
+  padding: 0.35rem 0.75rem;
+  border-radius: 20px;
+  font-size: 0.75rem;
+  z-index: 20;
+}
+
+.tap-overlay {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  background: rgba(0, 0, 0, 0.75);
+  color: #fff;
+  font-size: clamp(1.4rem, 4vw, 2.4rem);
+  border: none;
+  z-index: 100;
+  cursor: pointer;
+}
+
+@media (max-width: 600px) {
+  .avatar { width: 70vmin; height: 70vmin; }
+}

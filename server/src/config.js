@@ -1,0 +1,45 @@
+// อ่านค่าตั้งต้นจาก .env (ไม่ใช้ dotenv package เพื่อลด dependency — โหลดไฟล์ .env เองถ้ามี)
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const rootDir = path.resolve(__dirname, "..", "..");
+
+function loadDotEnv() {
+  const envPath = path.join(rootDir, ".env");
+  if (!fs.existsSync(envPath)) return;
+  const content = fs.readFileSync(envPath, "utf8");
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    const idx = line.indexOf("=");
+    if (idx === -1) continue;
+    const key = line.slice(0, idx).trim();
+    let value = line.slice(idx + 1).trim();
+    if (
+      (value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'"))
+    ) {
+      value = value.slice(1, -1);
+    }
+    if (process.env[key] === undefined) process.env[key] = value;
+  }
+}
+
+loadDotEnv();
+
+export const config = {
+  port: Number(process.env.PORT) || 8080,
+  llmBaseUrl: process.env.LLM_BASE_URL || "http://localhost:1234/v1",
+  llmChatModel: process.env.LLM_CHAT_MODEL || "",
+  llmEmbedModel: process.env.LLM_EMBED_MODEL || "",
+  llmTimeoutMs: Number(process.env.LLM_TIMEOUT_MS) || 30000,
+  operatorPin: process.env.OPERATOR_PIN || "1234",
+  listenGate: process.env.LISTEN_GATE || "wakeword",
+  visionUrl: process.env.VISION_URL || "",
+  dataDir: path.resolve(path.join(rootDir, "server"), process.env.DATA_DIR || "../data"),
+  publicDir: path.resolve(path.join(rootDir, "server"), process.env.PUBLIC_DIR || "../public"),
+};
+
+export default config;

@@ -1,0 +1,202 @@
+// เรียก LM Studio (chat + embeddings) — ข้อ 9.3
+import config from "./config.js";
+
+export const EMOTIONS = ["neutral", "happy", "surprised", "sad"];
+
+export const ERROR_MESSAGES = {
+  unreachable: "ตอนนี้สมองของน้องบอทยังไม่พร้อม รอสักครู่นะครับ",
+  timeout: "ขอโทษครับ คิดนานไปหน่อย ลองถามใหม่อีกครั้งนะครับ",
+  no_model: "ยังไม่ได้เปิดสมองของน้องบอทเลยครับ",
+};
+
+async function postJson(url, body, timeoutMs) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+    return res;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** ลบแท็ก <think>, อีโมจิ, *, # และตัดความยาว ไม่เกิน 400 ตัวอักษร */
+export function sanitizeReply(text) {
+  let out = typeof text === "string" ? text : String(text ?? "");
+  out = out.replace(/<think>[\s\S]*?<\/think>/gi, "");
+  out = out.replace(/[*#]/g, "");
+  // ลบอีโมจิ (ช่วง unicode ของสัญลักษณ์รูปภาพทั่วไป)
+  out = out.replace(
+    /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2190}-\u{21FF}\u{2B00}-\u{2BFF}\u{FE0F}]/gu,
+    ""
+  );
+  out = out.trim();
+  if (out.length > 400) out = out.slice(0, 400);
+  return out;
+}
+
+export function parseModelContent(content) {
+  let reply = "";
+  let emotion = "neutral";
+  try {
+    const parsed = JSON.parse(content);
+    reply = typeof parsed.reply === "string" ? parsed.reply : "";
+    emotion = parsed.emotion;
+  } catch {
+    const match = typeof content === "string" ? content.match(/\{[\s\S]*\}/) : null;
+    if (match) {
+      try {
+        const parsed = JSON.parse(match[0]);
+        reply = typeof parsed.reply === "string" ? parsed.reply : "";
+        emotion = parsed.emotion;
+      } catch {
+        reply = String(content ?? "");
+      }
+    } else {
+      reply = String(content ?? "");
+    }
+  }
+  if (!EMOTIONS.includes(emotion)) emotion = "neutral";
+  reply = sanitizeReply(reply);
+  return { reply, emotion };
+}
+
+const SCHEMA = {
+  type: "json_schema",
+  json_schema: {
+    name: "avatar_reply",
+    strict: true,
+    schema: {
+      type: "object",
+      properties: {
+        reply: { type: "string" },
+        emotion: { type: "string", enum: EMOTIONS },
+      },
+      required: ["reply", "emotion"],
+      additionalProperties: false,
+    },
+  },
+};
+
+/**
+ * ถาม LM Studio ด้วย system+user message เดียว ไม่มีประวัติ
+ */
+export async function askLLM({ systemPrompt, userText, temperature = 0.6 }) {
+  const body = {
+    model: config.llmChatModel || undefined,
+    messages: [
+      { role: "system", content: systemPrompt },
+      { role: "user", content: userText },
+    ],
+    response_format: SCHEMA,
+    temperature,
+    max_tokens: 300,
+    stream: false,
+  };
+  let res;
+  try {
+    res = await postJson(`${config.llmBaseUrl}/chat/completions`, body, config.llmTimeoutMs);
+  } catch (err) {
+    if (err.name === "AbortError") {
+      return { ok: false, errorKey: "timeout" };
+    }
+    return { ok: false, errorKey: "unreachable" };
+  }
+  if (res.status === 404 || res.status === 503) {
+    return { ok: false, errorKey: "no_model" };
+  }
+  if (!res.ok) {
+    return { ok: false, errorKey: "unreachable" };
+  }
+  let json;
+  try {
+    json = await res.json();
+  } catch {
+    return { ok: false, errorKey: "unreachable" };
+  }
+  const content = json?.choices?.[0]?.message?.content;
+  if (content === undefined) return { ok: false, errorKey: "no_model" };
+  const { reply, emotion } = parseModelContent(content);
+  return { ok: true, reply, emotion };
+}
+
+/** เรียกเขียนคำถามใหม่ (ข้อ 9.4) temperature 0, max_tokens 80, timeout 5s */
+export async function rewriteStandalone({ history, newText }) {
+  const schema = {
+    type: "json_schema",
+    json_schema: {
+      name: "standalone_question",
+      strict: true,
+      schema: {
+        type: "object",
+        properties: { standalone: { type: "string" } },
+        required: ["standalone"],
+        additionalProperties: false,
+      },
+    },
+  };
+  const historyText = history.map((h, i) => `${i + 1}) ${h}`).join("\n");
+  const body = {
+    model: config.llmChatModel || undefined,
+    messages: [
+      {
+        role: "system",
+        content:
+          "เขียนข้อความใหม่ให้เป็นคำถามที่เข้าใจได้ในตัวเอง ใช้หัวข้อจากคำถามก่อนหน้าเฉพาะเมื่อจำเป็น ห้ามเพิ่มข้อมูลอื่น ถ้าไม่เกี่ยวกันให้คืนข้อความเดิม",
+      },
+      {
+        role: "user",
+        content: `คำถามก่อนหน้า:\n${historyText}\n\nข้อความใหม่: ${newText}`,
+      },
+    ],
+    response_format: schema,
+    temperature: 0,
+    max_tokens: 80,
+    stream: false,
+  };
+  try {
+    const res = await postJson(`${config.llmBaseUrl}/chat/completions`, body, 5000);
+    if (!res.ok) return { ok: false };
+    const json = await res.json();
+    const content = json?.choices?.[0]?.message?.content;
+    const parsed = JSON.parse(content);
+    if (typeof parsed.standalone === "string" && parsed.standalone.trim()) {
+      return { ok: true, standalone: parsed.standalone.trim() };
+    }
+    return { ok: false };
+  } catch {
+    return { ok: false };
+  }
+}
+
+export async function embedTexts(texts) {
+  const body = { model: config.llmEmbedModel || undefined, input: texts };
+  const res = await postJson(`${config.llmBaseUrl}/embeddings`, body, config.llmTimeoutMs);
+  if (!res.ok) throw new Error(`embeddings failed: ${res.status}`);
+  const json = await res.json();
+  return json.data.map((d) => d.embedding);
+}
+
+export async function checkHealth() {
+  const result = { reachable: false, chatModel: null, embedModel: null };
+  try {
+    const res = await fetch(`${config.llmBaseUrl}/models`, { signal: AbortSignal.timeout(3000) });
+    if (res.ok) {
+      const json = await res.json();
+      result.reachable = true;
+      const models = (json.data || []).map((m) => m.id);
+      result.chatModel = config.llmChatModel || models[0] || null;
+      result.embedModel = config.llmEmbedModel || null;
+    }
+  } catch {
+    result.reachable = false;
+  }
+  return result;
+}
+
+export default { askLLM, rewriteStandalone, embedTexts, checkHealth, sanitizeReply, parseModelContent, ERROR_MESSAGES };

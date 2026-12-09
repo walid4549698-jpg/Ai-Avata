@@ -1,0 +1,16 @@
+# ความลับ / ค่าเฉพาะเครื่อง
+.env
+
+# แพ็กเกจที่ติดตั้ง
+node_modules/
+
+# ไฟล์ที่ระบบสร้างเอง
+data/index/*
+!data/index/.gitkeep
+data/logs/*
+!data/logs/.gitkeep
+
+# Python
+__pycache__/
+*.pyc
+.venv/

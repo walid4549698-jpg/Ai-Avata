@@ -1,0 +1,107 @@
+// จับคำเรียกจากข้อความ (ข้อ 9.5 ก.)
+// ปรับข้อความ: ตัดช่องว่าง เครื่องหมาย ก่อนเทียบ แล้วรักษาตำแหน่งเดิมไว้เพื่อตัดคำเรียกออกจากข้อความจริง
+
+function normalizeWithMap(text) {
+  const chars = [];
+  const map = [];
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (/[฀-๿a-zA-Z0-9]/.test(ch)) {
+      chars.push(ch.toLowerCase());
+      map.push(i);
+    }
+  }
+  return { norm: chars.join(""), map };
+}
+
+function normalize(text) {
+  return normalizeWithMap(text).norm;
+}
+
+function bigrams(s) {
+  const grams = [];
+  for (let i = 0; i < s.length - 1; i++) grams.push(s.slice(i, i + 2));
+  return grams;
+}
+
+function diceCoefficient(a, b) {
+  if (a.length === 0 && b.length === 0) return 1;
+  const ga = bigrams(a);
+  const gb = bigrams(b);
+  if (ga.length === 0 || gb.length === 0) return a === b ? 1 : 0;
+  const mapB = new Map();
+  for (const g of gb) mapB.set(g, (mapB.get(g) || 0) + 1);
+  let matches = 0;
+  for (const g of ga) {
+    const c = mapB.get(g);
+    if (c > 0) {
+      matches++;
+      mapB.set(g, c - 1);
+    }
+  }
+  return (2 * matches) / (ga.length + gb.length);
+}
+
+const WAKE_PREFIX_WINDOW = 12;
+
+/**
+ * ตรวจว่าข้อความมีคำเรียกอยู่หรือไม่
+ * @returns {{matched:false}|{matched:true, exact:boolean, score:number, bare:boolean, remainder:string}}
+ */
+export function detectWakeWord(text, wakeWords, wakeMatch = 0.75) {
+  if (!text || !Array.isArray(wakeWords) || wakeWords.length === 0) {
+    return { matched: false };
+  }
+  const { norm, map } = normalizeWithMap(text);
+  if (!norm) return { matched: false };
+
+  let best = null; // {idx, len, exact, score}
+
+  for (const w of wakeWords) {
+    const nw = normalize(w);
+    if (!nw) continue;
+    const searchArea = norm.slice(0, WAKE_PREFIX_WINDOW + nw.length);
+    const idx = searchArea.indexOf(nw);
+    if (idx !== -1 && idx <= WAKE_PREFIX_WINDOW) {
+      best = { idx, len: nw.length, exact: true, score: 1 };
+      break;
+    }
+  }
+
+  if (!best) {
+    const limit = Math.min(norm.length, WAKE_PREFIX_WINDOW + 6);
+    for (const w of wakeWords) {
+      const nw = normalize(w);
+      if (!nw) continue;
+      for (let i = 0; i <= limit; i++) {
+        const window = norm.slice(i, i + nw.length);
+        if (window.length < Math.ceil(nw.length * 0.6)) continue;
+        const score = diceCoefficient(window, nw);
+        if (!best || score > best.score) {
+          best = { idx: i, len: window.length, exact: false, score };
+        }
+      }
+    }
+    if (!best || best.score < wakeMatch) return { matched: false };
+  }
+
+  const startOrig = map[best.idx];
+  const endNormIdx = best.idx + best.len - 1;
+  const endOrig =
+    endNormIdx < map.length ? map[endNormIdx] + 1 : text.length;
+
+  const remainder = (text.slice(0, startOrig) + text.slice(endOrig)).trim();
+  const bare = remainder.replace(/[\s.,!?ๆฯ]/g, "").length === 0;
+
+  return {
+    matched: true,
+    exact: best.exact,
+    score: best.score,
+    bare,
+    remainder,
+  };
+}
+
+export const _internal = { normalize, diceCoefficient };
+
+export default { detectWakeWord };
