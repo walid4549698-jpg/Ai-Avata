@@ -4,6 +4,12 @@
 $Host.UI.RawUI.WindowTitle = 'น้องบอท - เครื่องแสดงผล'
 $cfg = Join-Path $env:LOCALAPPDATA 'nongbot-display.txt'
 
+function Exit-WithPause([int]$code) {
+  Write-Host '  กดปุ่มใดก็ได้เพื่อปิดหน้าต่าง'
+  try { [void][Console]::ReadKey($true) } catch {}
+  exit $code
+}
+
 function Get-ServerAddress([string]$s) {
   if (-not $s) { return $null }
   $s = $s.Trim() -replace '^https?://', '' -replace '/.*$', '' -replace '\s', ''
@@ -36,7 +42,7 @@ while ($true) {
     Write-Host '  ใส่ IP ของเครื่องประมวลผล (ดูได้ในหน้าต่างเปิดระบบของเครื่องนั้น) เช่น 192.168.1.20'
     if ($saved) { $ans = Read-Host "  IP เครื่องประมวลผล [กด Enter = $saved]" }
     else { $ans = Read-Host '  IP เครื่องประมวลผล' }
-    if ($null -eq $ans) { Write-Host '  ไม่ได้รับข้อมูล ปิดโปรแกรม'; exit 1 }
+    if ($null -eq $ans) { Write-Host '  ไม่ได้รับข้อมูล ปิดโปรแกรม'; Exit-WithPause 1 }
     if (-not $ans.Trim()) { $ans = $saved }
     $server = Get-ServerAddress $ans
     if (-not $server) { Write-Host '  X ยังไม่ได้ใส่ IP'; Write-Host ''; continue }
@@ -50,7 +56,7 @@ while ($true) {
   Write-Host '     - Firewall ของเครื่องประมวลผลกด Allow แล้วหรือยัง'
   Write-Host '    1) ใส่ IP ใหม่   2) ลองใหม่   3) เปิดจอต่อเลย (จอจะรอเชื่อมต่อเอง)'
   $c = Read-Host '  เลือก [2]'
-  if ($null -eq $c) { exit 1 }
+  if ($null -eq $c) { Exit-WithPause 1 }
   if ($c.Trim() -eq '1') { $needAsk = $true; $saved = ''; Write-Host ''; continue }
   if ($c.Trim() -eq '3') { break }
   $needAsk = $false
@@ -67,7 +73,7 @@ $candidates = @(
 $chrome = $candidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
 if (-not $chrome) {
   Write-Host '  ไม่พบ Google Chrome ในเครื่องนี้ ติดตั้ง Chrome ก่อนแล้วเปิดไฟล์นี้ใหม่'
-  exit 1
+  Exit-WithPause 1
 }
 
 # โปรไฟล์ Chrome แยกสำหรับจอนี้ — ให้ไมค์ใช้ได้บน http ในวงแลน และอนุญาตไมค์/เสียงอัตโนมัติ

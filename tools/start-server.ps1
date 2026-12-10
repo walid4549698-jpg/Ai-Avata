@@ -8,6 +8,8 @@ if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
   Write-Host ''
   Write-Host '  ไม่พบ Node.js ในเครื่องนี้'
   Write-Host '  ติดตั้งจาก https://nodejs.org (เลือกรุ่น LTS) แล้วเปิดไฟล์ เปิดระบบ.bat ใหม่'
+  Write-Host '  กดปุ่มใดก็ได้เพื่อปิดหน้าต่าง'
+  [void][Console]::ReadKey($true)
   exit 1
 }
 
@@ -19,9 +21,17 @@ if (-not (Test-Path (Join-Path $root 'server\node_modules'))) {
   Pop-Location
   if (-not (Test-Path (Join-Path $root 'server\node_modules'))) {
     Write-Host '  ติดตั้งไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วลองใหม่'
+    Write-Host '  กดปุ่มใดก็ได้เพื่อปิดหน้าต่าง'
+    [void][Console]::ReadKey($true)
     exit 1
   }
 }
 
 & node (Join-Path $root 'tools\start-server.mjs')
-exit $LASTEXITCODE
+$code = $LASTEXITCODE
+if ($code -ne 0) {
+  Write-Host ''
+  Write-Host '  กดปุ่มใดก็ได้เพื่อปิดหน้าต่าง'
+  [void][Console]::ReadKey($true)
+}
+exit $code
