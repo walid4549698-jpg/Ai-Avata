@@ -1,0 +1,27 @@
+﻿# เปิดระบบฝั่งเครื่องประมวลผล (เรียกจาก เปิดระบบ.bat) — เช็ก Node.js / ติดตั้งส่วนประกอบ แล้วรัน start-server.mjs
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$Host.UI.RawUI.WindowTitle = 'น้องบอท - เครื่องประมวลผล'
+$root = Split-Path -Parent $PSScriptRoot
+Set-Location $root
+
+if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
+  Write-Host ''
+  Write-Host '  ไม่พบ Node.js ในเครื่องนี้'
+  Write-Host '  ติดตั้งจาก https://nodejs.org (เลือกรุ่น LTS) แล้วเปิดไฟล์ เปิดระบบ.bat ใหม่'
+  exit 1
+}
+
+if (-not (Test-Path (Join-Path $root 'server\node_modules'))) {
+  Write-Host ''
+  Write-Host '  ติดตั้งส่วนประกอบครั้งแรก รอสักครู่ (ต้องมีอินเทอร์เน็ต)...'
+  Push-Location (Join-Path $root 'server')
+  & npm install --omit=dev
+  Pop-Location
+  if (-not (Test-Path (Join-Path $root 'server\node_modules'))) {
+    Write-Host '  ติดตั้งไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วลองใหม่'
+    exit 1
+  }
+}
+
+& node (Join-Path $root 'tools\start-server.mjs')
+exit $LASTEXITCODE
