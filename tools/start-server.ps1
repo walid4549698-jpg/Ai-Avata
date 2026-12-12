@@ -13,13 +13,17 @@ if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
   exit 1
 }
 
-if (-not (Test-Path (Join-Path $root 'server\node_modules'))) {
+# ติดตั้งส่วนประกอบเมื่อยังไม่มี หรือมีตัวใหม่ที่เพิ่มเข้ามาหลังอัปเดตโปรเจกต์
+$pkg = Get-Content (Join-Path $root 'server\package.json') -Raw | ConvertFrom-Json
+$missing = @($pkg.dependencies.PSObject.Properties.Name | Where-Object { -not (Test-Path (Join-Path $root "server\node_modules\$_")) })
+if ($missing.Count -gt 0) {
   Write-Host ''
-  Write-Host '  ติดตั้งส่วนประกอบครั้งแรก รอสักครู่ (ต้องมีอินเทอร์เน็ต)...'
+  Write-Host '  ติดตั้งส่วนประกอบ รอสักครู่ (ต้องมีอินเทอร์เน็ต)...'
   Push-Location (Join-Path $root 'server')
   & npm install --omit=dev
   Pop-Location
-  if (-not (Test-Path (Join-Path $root 'server\node_modules'))) {
+  $still = @($pkg.dependencies.PSObject.Properties.Name | Where-Object { -not (Test-Path (Join-Path $root "server\node_modules\$_")) })
+  if ($still.Count -gt 0) {
     Write-Host '  ติดตั้งไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วลองใหม่'
     Write-Host '  กดปุ่มใดก็ได้เพื่อปิดหน้าต่าง'
     [void][Console]::ReadKey($true)

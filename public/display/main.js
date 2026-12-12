@@ -127,13 +127,21 @@ function handleThinking() {
 
 function handleSay(msg) {
   currentEmotion = normalizeEmotion(msg.emotion);
-  subtitleEl.textContent = msg.reply || "";
-  setPhase("speaking");
+  const startSpeaking = () => {
+    subtitleEl.textContent = msg.reply || "";
+    setPhase("speaking");
+  };
+  // มีเสียงจากเครื่องประมวลผล → คงท่าคิดไว้จนเสียงเริ่มจริง (คำบรรยายกับเสียงจะได้มาพร้อมกัน)
+  if (msg.audio) setPhase("thinking");
+  else startSpeaking();
   tts.speak(
     msg.id,
     msg.reply || "",
-    { voiceName: config.voiceName, rate: config.rate, pitch: config.pitch, onMouth: setMouth },
+    { voiceName: config.voiceName, rate: config.rate, pitch: config.pitch, onMouth: setMouth, audio: msg.audio || null },
     {
+      onStart: () => {
+        if (phase !== "speaking") startSpeaking();
+      },
       onDone: (id) => {
         ws.send({ type: "speech_done", id });
         setMouth(false);
@@ -178,7 +186,7 @@ function handleError(msg) {
     tts.speak(
       msg.id || uuid(),
       text,
-      { voiceName: config.voiceName, rate: config.rate, pitch: config.pitch, onMouth: setMouth },
+      { voiceName: config.voiceName, rate: config.rate, pitch: config.pitch, onMouth: setMouth, audio: msg.audio || null },
       {
         onDone: () => {
           setMouth(false);
@@ -294,6 +302,7 @@ function boot() {
 }
 
 tapOverlay.addEventListener("click", () => {
+  tts.unlock();
   tapOverlay.hidden = true;
   try {
     const unlock = new SpeechSynthesisUtterance("");
@@ -305,4 +314,6 @@ tapOverlay.addEventListener("click", () => {
   updateMic();
 });
 
+// แตะจอครั้งไหนก็ได้ = ปลดล็อกเสียงของเบราว์เซอร์ (เผื่อเครื่องที่ไม่ได้เปิดผ่านไฟล์ เปิดจอ.bat)
+window.addEventListener("pointerdown", () => tts.unlock(), { passive: true });
 boot();

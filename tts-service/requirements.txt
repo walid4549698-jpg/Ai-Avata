@@ -1,0 +1,5 @@
+f5-tts-th==1.0.9
+fastapi>=0.110
+uvicorn>=0.29
+soundfile>=0.12
+numpy<2.1

@@ -8,6 +8,7 @@ import * as brain from "./brain.js";
 import { readScript } from "./store/scripts.js";
 import { saveSettings, validatePartialSettings, EMOTIONS } from "./store/settings.js";
 import { logEvent } from "./logger.js";
+import { audioFor } from "./tts.js";
 
 const MAX_TEXT_BYTES = 64 * 1024;
 const MAX_FRAME_BYTES = 64 * 1024;
@@ -169,7 +170,7 @@ export function createHub({ getSettings, setSettings }) {
       if (controller.aborted) return;
       memory.commitTurn(doc.displayId, resolved.standalone, result.entryId, s);
 
-      send(doc.ws, "say", { id, reply: result.reply, emotion: result.emotion, source: result.source });
+      send(doc.ws, "say", { id, reply: result.reply, emotion: result.emotion, source: result.source, audio: audioFor(result.reply) });
       broadcastOperators("event", {
         displayId: doc.displayId,
         kind: result.error ? "error" : "say",
@@ -189,7 +190,10 @@ export function createHub({ getSettings, setSettings }) {
       });
     } catch (err) {
       if (!controller.aborted) {
-        send(doc.ws, "error", { id, message: "เกิดข้อผิดพลาดในการตอบ ลองใหม่อีกครั้งนะครับ" });
+        {
+          const message = "เกิดข้อผิดพลาดในการตอบ ลองใหม่อีกครั้งนะครับ";
+          send(doc.ws, "error", { id, message, audio: audioFor(message) });
+        }
       }
     }
   }
@@ -213,7 +217,7 @@ export function createHub({ getSettings, setSettings }) {
     if (decision.action === "wake_ack") {
       gate.openBareAckWindow(doc.gateState);
       send(doc.ws, "attention", attentionPayload(doc.gateState));
-      send(doc.ws, "say", { id, reply: s.wakeAck, emotion: "happy", source: "wake" });
+      send(doc.ws, "say", { id, reply: s.wakeAck, emotion: "happy", source: "wake", audio: audioFor(s.wakeAck) });
       broadcastOperators("event", { displayId: doc.displayId, kind: "say", text: s.wakeAck, emotion: "happy", source: "wake", at: Date.now() });
       return;
     }
@@ -245,7 +249,7 @@ export function createHub({ getSettings, setSettings }) {
       if (result.present) {
         if (s.presenceGreet) {
           const id = uuid();
-          send(doc.ws, "say", { id, reply: s.greeting, emotion: s.greetingEmotion, source: "greeting" });
+          send(doc.ws, "say", { id, reply: s.greeting, emotion: s.greetingEmotion, source: "greeting", audio: audioFor(s.greeting) });
           broadcastOperators("event", { displayId: doc.displayId, kind: "say", text: s.greeting, emotion: s.greetingEmotion, source: "greeting", at: Date.now() });
         }
       } else {
@@ -285,7 +289,7 @@ export function createHub({ getSettings, setSettings }) {
         }
         for (const doc of targetDisplays(data.displayId)) {
           const id = uuid();
-          send(doc.ws, "say", { id, reply, emotion, source: "manual" });
+          send(doc.ws, "say", { id, reply, emotion, source: "manual", audio: audioFor(reply) });
           broadcastOperators("event", { displayId: doc.displayId, kind: "say", text: reply, emotion, source: "manual", at: Date.now() });
         }
         break;

@@ -1,5 +1,6 @@
 // เปิดเซิร์ฟเวอร์ HTTP + WebSocket, เสิร์ฟ public/ (ข้อ 15.1)
 import express from "express";
+import { handleRequest as handleTtsRequest, pruneCache as pruneTtsCache, warmUp as warmUpTts } from "./tts.js";
 import http from "node:http";
 import { WebSocketServer } from "ws";
 import fs from "node:fs";
@@ -55,6 +56,9 @@ app.use(express.text({ type: "text/plain", limit: "1.5mb" }));
 
 // / -> redirect ไปหน้าเครื่องแสดง
 app.get("/", (req, res) => res.redirect(302, "/display/"));
+
+// ไฟล์เสียงพูดที่สร้างฝั่งเครื่องประมวลผล (ดู tts.js)
+app.get("/tts/:file", handleTtsRequest);
 
 function errorBody(error, message, details) {
   const body = { error, message };
@@ -228,6 +232,15 @@ server.listen(config.port, () => {
 
 // สร้างดัชนีตอนเริ่มเซิร์ฟเวอร์ (ไม่บล็อกการเปิดเซิร์ฟเวอร์)
 buildIndex().catch(() => {});
+pruneTtsCache();
+// สร้างเสียงประโยคที่ใช้บ่อยไว้ล่วงหน้า ให้คำตอบรับ/คำทักทาย/คำตอบในสคริปต์พูดได้ทันที
+setTimeout(() => {
+  const texts = [settings.wakeAck, settings.greeting];
+  for (const { name } of listScripts()) {
+    for (const entry of readScript(name)?.entries || []) texts.push(...(entry.answers || []));
+  }
+  warmUpTts(texts.filter((t) => typeof t === "string" && t.trim())).catch(() => {});
+}, 1000);
 
 // ลบ log เก่าทุกวัน
 setInterval(() => cleanupOldLogs(30), 24 * 60 * 60 * 1000);

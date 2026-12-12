@@ -37,6 +37,10 @@ export const config = {
   llmTimeoutMs: Number(process.env.LLM_TIMEOUT_MS) || 30000,
   // ปิดโหมด "คิดก่อนตอบ" ของโมเดลแนว reasoning (เช่น Qwen3.5) ตั้งเป็นค่าว่างถ้าไม่ต้องการส่งค่านี้
   llmReasoningEffort: process.env.LLM_REASONING_EFFORT ?? "none",
+  // เสียงพูด: "local" = บริการเสียงในเครื่อง (tts-service), "browser" = เสียง Windows ในเครื่องแสดงผล
+  ttsVoice: process.env.TTS_VOICE || "local",
+  ttsUrl: (process.env.TTS_URL || "http://127.0.0.1:8020").replace(/\/+$/, ""),
+  ttsSpeed: Math.min(1.5, Math.max(0.5, Number(process.env.TTS_SPEED) || 1)),
   operatorPin: process.env.OPERATOR_PIN || "1234",
   listenGate: process.env.LISTEN_GATE || "wakeword",
   visionUrl: process.env.VISION_URL || "",

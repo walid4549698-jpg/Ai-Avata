@@ -1,6 +1,9 @@
 // public/display/tts.js
-// พูดด้วย SpeechSynthesis ตาม voiceName/rate/pitch จาก config
-// ตัดข้อความเป็นท่อน <=150 ตัวอักษร, ขยับปากตาม onstart/onboundary/onend (ข้อ 9.2/10)
+// พูดได้ 2 แบบ:
+//  1) มีลิงก์เสียงจากเครื่องประมวลผล (opts.audio) → เล่นไฟล์เสียง ปากขยับตามความดังจริง
+//     ถ้าเล่นไม่ได้/ช้าเกิน → ถอยไปแบบที่ 2 เอง (น้องบอทไม่เงียบ)
+//  2) SpeechSynthesis ของ Windows ตาม voiceName/rate/pitch จาก config
+//     ตัดข้อความเป็นท่อน <=150 ตัวอักษร, ขยับปากตาม onstart/onboundary/onend (ข้อ 9.2/10)
 
 function refreshVoices() {
   return window.speechSynthesis ? window.speechSynthesis.getVoices() : [];
@@ -72,8 +75,191 @@ function splitChunks(text, maxLen = 150) {
 }
 
 let currentSession = null;
+let currentAudio = null; // { el, stopMouth }
+
+// ---------- เล่นไฟล์เสียงจากเครื่องประมวลผล ----------
+const AUDIO_START_TIMEOUT_MS = 9000; // ถ้าเสียงยังไม่เริ่มเล่นภายในเวลานี้ ใช้เสียง Windows แทน
+let audioCtx = null;
+
+/** เรียกตอนผู้ใช้แตะจอครั้งแรก — ปลดล็อกเสียงของเบราว์เซอร์ */
+export function unlock() {
+  try {
+    if (!audioCtx) {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (Ctx) audioCtx = new Ctx();
+    }
+    if (audioCtx && audioCtx.state === "suspended") audioCtx.resume();
+  } catch (e) {
+    audioCtx = null;
+  }
+}
+
+/** ต่อตัววัดความดัง (ถ้าทำได้) — ต่อเฉพาะตอน AudioContext ทำงานอยู่ ไม่อย่างนั้นเสียงจะเงียบ */
+function attachAnalyser(el) {
+  unlock();
+  if (!audioCtx || audioCtx.state !== "running") return null;
+  try {
+    const src = audioCtx.createMediaElementSource(el);
+    const analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 1024;
+    src.connect(analyser);
+    analyser.connect(audioCtx.destination);
+    return analyser;
+  } catch (e) {
+    return null;
+  }
+}
+
+function startMouth(analyser, onMouth) {
+  if (!onMouth) return () => {};
+  if (analyser) {
+    const buf = new Float32Array(analyser.fftSize);
+    let raf = 0;
+    let level = 0;
+    const tick = () => {
+      analyser.getFloatTimeDomainData(buf);
+      let sum = 0;
+      for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+      const rms = Math.sqrt(sum / buf.length);
+      const target = Math.max(0, Math.min(1, (rms - 0.015) * 7));
+      level += (target - level) * 0.5; // นุ่มขึ้นนิดหน่อย ไม่กระตุก
+      onMouth(Math.round(level * 20) / 20);
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }
+  // ไม่มีตัววัดความดัง — เปิด/ปิดปากสลับแบบเดิม
+  let open = false;
+  let timer = 0;
+  const toggle = () => {
+    open = !open;
+    onMouth(open);
+    timer = setTimeout(toggle, 110 + Math.random() * 60);
+  };
+  toggle();
+  return () => clearTimeout(timer);
+}
+
+function stopAudio() {
+  if (!currentAudio) return;
+  const a = currentAudio;
+  currentAudio = null;
+  a.stopMouth();
+  for (const el of a.els) {
+    try {
+      el.pause();
+      el.removeAttribute("src");
+      el.load();
+    } catch (e) {
+      /* noop */
+    }
+  }
+}
+
+/** รับได้ทั้งลิงก์เดียว (string) หรือรายการท่อน [{ url, text }] */
+function normalizeParts(audio, text) {
+  if (typeof audio === "string") return [{ url: audio, text }];
+  if (Array.isArray(audio)) return audio.filter((p) => p && typeof p.url === "string");
+  return [];
+}
+
+/**
+ * เล่นเสียงทีละท่อน — สร้าง <audio> ทุกท่อนตั้งแต่แรก เพื่อให้เครื่องประมวลผลสร้างท่อนถัดไปไปพร้อมกัน
+ * ท่อนไหนเล่นไม่ได้ → ท่อนที่เหลือพูดด้วยเสียง Windows แทน
+ */
+function speakAudio(id, text, opts, callbacks) {
+  const { onMouth } = opts;
+  const parts = normalizeParts(opts.audio, text);
+  const session = { id, cancelled: false };
+  currentSession = session;
+
+  const els = parts.map((part) => {
+    const el = new Audio();
+    el.preload = "auto";
+    el.src = part.url;
+    return el;
+  });
+  const entry = { els, stopMouth: () => {} };
+  currentAudio = entry;
+
+  let idx = 0;
+  let anyStarted = false;
+  let finished = false;
+  let startTimer = 0;
+
+  function cleanup() {
+    clearTimeout(startTimer);
+    entry.stopMouth();
+    entry.stopMouth = () => {};
+    onMouth && onMouth(false);
+  }
+  function fallbackFrom(i) {
+    if (finished || session.cancelled) return;
+    finished = true;
+    cleanup();
+    if (currentAudio === entry) stopAudio();
+    const rest = parts.slice(i).map((p) => p.text).join(" ").trim() || (i === 0 ? text : "");
+    if (!anyStarted) callbacks.onStart && callbacks.onStart(id);
+    if (!rest) {
+      currentSession = null;
+      callbacks.onDone && callbacks.onDone(id);
+      return;
+    }
+    // พูดส่วนที่เหลือด้วยเสียง Windows — ตัด audio ออกเพื่อไม่ให้วนกลับมา
+    speakSynth(id, rest, { ...opts, audio: null }, callbacks);
+  }
+  function done() {
+    if (finished || session.cancelled) return;
+    finished = true;
+    cleanup();
+    if (currentAudio === entry) stopAudio();
+    currentSession = null;
+    callbacks.onDone && callbacks.onDone(id);
+  }
+
+  function playIndex(i) {
+    if (finished || session.cancelled) return;
+    if (i >= els.length) return done();
+    idx = i;
+    const el = els[i];
+    let started = false;
+    const analyser = attachAnalyser(el);
+    clearTimeout(startTimer);
+    startTimer = setTimeout(() => fallbackFrom(i), AUDIO_START_TIMEOUT_MS);
+
+    el.onplaying = () => {
+      if (started || session.cancelled) return;
+      started = true;
+      clearTimeout(startTimer);
+      if (!anyStarted) {
+        anyStarted = true;
+        callbacks.onStart && callbacks.onStart(id);
+      }
+      entry.stopMouth();
+      entry.stopMouth = startMouth(analyser, onMouth);
+    };
+    el.onended = () => {
+      if (idx !== i) return;
+      entry.stopMouth();
+      entry.stopMouth = () => {};
+      playIndex(i + 1);
+    };
+    el.onerror = () => {
+      if (idx !== i) return;
+      if (started) playIndex(i + 1);
+      else fallbackFrom(i);
+    };
+    const p = el.play();
+    if (p && typeof p.catch === "function") p.catch(() => fallbackFrom(i));
+  }
+
+  if (els.length === 0) return speakSynth(id, text, { ...opts, audio: null }, callbacks);
+  playIndex(0);
+}
 
 export function stop() {
+  stopAudio();
   if (window.speechSynthesis) {
     try {
       window.speechSynthesis.cancel();
@@ -87,7 +273,16 @@ export function stop() {
 
 export function speak(id, text, opts = {}, callbacks = {}) {
   stop();
+  if (opts.audio && (text || "").trim()) {
+    speakAudio(id, text, opts, callbacks);
+    return;
+  }
+  speakSynth(id, text, opts, callbacks);
+}
+
+function speakSynth(id, text, opts = {}, callbacks = {}) {
   const { voiceName, rate, pitch, onMouth } = opts;
+  callbacks.onStart && callbacks.onStart(id);
   const session = { id, cancelled: false };
   currentSession = session;
 

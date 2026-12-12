@@ -46,18 +46,20 @@ function emotionFor(phase, emotion) {
   }
 }
 
-export function show(phase, emotion, mouthOpen) {
+/** mouth = true/false (เปิด/ปิด) หรือตัวเลข 0..1 (ความอ้าปากตามความดังเสียงจริง) */
+export function show(phase, emotion, mouth) {
   const emo = emotionFor(phase, emotion);
   const talking = phase === "speaking" || phase === "error";
-  const open = talking && !!mouthOpen;
-  const key = `${emo}|${talking}|${open}`;
+  const level = !talking ? 0 : typeof mouth === "number" ? Math.max(0, Math.min(1, mouth)) : mouth ? MOUTH_OPEN : 0;
+  const open = level > 0.05;
+  const key = `${emo}|${talking}|${level}`;
   if (key === lastKey) return;
   lastKey = key;
 
   if (beaver) {
     beaver.setEmotion(emo);
     beaver.setSpeaking(phase === "speaking");
-    beaver.setMouth(open ? MOUTH_OPEN : 0);
+    beaver.setMouth(level);
     return;
   }
   if (fallbackImg) {
