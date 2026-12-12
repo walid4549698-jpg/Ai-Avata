@@ -4,6 +4,7 @@
 #              ถ้ายังไม่ได้ตั้ง ใช้ default-voice/ (เสียงตัวอย่างที่มากับโมเดล ดู default-voice/ที่มา.md)
 import io
 import os
+import sys
 import glob
 import time
 import tempfile
@@ -240,7 +241,30 @@ def synthesize(req: SynthRequest):
     return Response(content=buf.getvalue(), media_type="audio/wav")
 
 
+def download_models() -> None:
+    """ดาวน์โหลดไฟล์โมเดลไว้ล่วงหน้า (ตอนติดตั้ง) — ที่เดียวกับที่ load_model ใช้ ตอนเปิดระบบจะได้ไม่ต้องรอดาวน์โหลด"""
+    from cached_path import cached_path
+    from huggingface_hub import hf_hub_download
+
+    cache = os.path.join(HF_HOME, "hub") if HF_HOME else None
+    for name in ("model_1000000.pt", "vocab.txt"):
+        log(f"ดาวน์โหลด {name} ...")
+        cached_path(f"hf://VIZINTZOR/F5-TTS-THAI/{name}", cache_dir=cache)
+    # ตัวแปลงเสียง (vocoder) — โมเดลโหลดจากที่เก็บเริ่มต้นของ HF_HOME
+    for name in ("config.yaml", "pytorch_model.bin"):
+        log(f"ดาวน์โหลดตัวแปลงเสียง {name} ...")
+        hf_hub_download(repo_id="charactr/vocos-mel-24khz", filename=name)
+    log("ดาวน์โหลดโมเดลเสียงครบแล้ว")
+
+
 if __name__ == "__main__":
+    if "--download" in sys.argv:
+        try:
+            download_models()
+        except Exception as e:  # noqa: BLE001
+            log(f"ดาวน์โหลดโมเดลไม่สำเร็จ: {e}")
+            sys.exit(1)
+        sys.exit(0)
     threading.Thread(target=load_model, daemon=True).start()
     log(f"บริการเสียงเปิดที่ http://127.0.0.1:{PORT}")
     uvicorn.run(app, host="127.0.0.1", port=PORT, log_level="warning")

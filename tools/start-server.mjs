@@ -344,7 +344,8 @@ export function voiceInstalled() {
 
 function runCmd(cmd, args, opts = {}) {
   return new Promise((resolve) => {
-    const child = spawn(cmd, args, { stdio: opts.quiet ? "ignore" : "inherit", ...opts });
+    // stdin ไม่ส่งต่อ: Python/pip ที่เรียกจากหน้าต่างนี้ค้างตอนเริ่มได้ถ้ารับ stdin ต่อมา (คำสั่งติดตั้งทั้งหมดไม่ต้องถามอะไร)
+    const child = spawn(cmd, args, { stdio: opts.quiet ? "ignore" : ["ignore", "inherit", "inherit"], ...opts });
     child.on("exit", (code) => resolve(code === 0));
     child.on("error", () => resolve(false));
   });
@@ -362,84 +363,189 @@ function capture(cmd, args) {
 
 /** หา Python 3.10–3.12 ในเครื่อง (PyTorch รุ่นที่ใช้ยังไม่รองรับ 3.13) */
 async function findPython() {
+  const local = process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local");
+  const pf = process.env.ProgramFiles || "C:\\Program Files";
   const candidates = [
     ["py", ["-3.12"]],
     ["py", ["-3.11"]],
     ["py", ["-3.10"]],
     ["python", []],
+    // ที่ติดตั้งปกติ (เพิ่งลงด้วย winget ยังไม่อยู่ใน PATH ของหน้าต่างนี้)
+    ...["Python312", "Python311", "Python310"].flatMap((v) => [
+      [path.join(local, "Programs", "Python", v, "python.exe"), []],
+      [path.join(pf, v, "python.exe"), []],
+    ]),
   ];
   for (const [cmd, pre] of candidates) {
+    if (path.isAbsolute(cmd) && !fs.existsSync(cmd)) continue;
     const v = await capture(cmd, [...pre, "-c", "import sys;print('%d.%d' % sys.version_info[:2])"]);
     if (["3.10", "3.11", "3.12"].includes(v)) return { cmd, pre, version: v };
   }
   return null;
 }
 
-/** ติดตั้งบริการเสียง (ครั้งแรกครั้งเดียว) — คืน true เมื่อพร้อมใช้ */
-async function installVoice() {
-  line("  ติดตั้งเสียงน้องบอท: ดาวน์โหลดราว 3–4 GB ใช้เวลาตามความเร็วเน็ต (ทำครั้งเดียว)");
-  const py = await findPython();
+/** มี Python แล้วคืนตัวนั้น ไม่มีก็ลงให้ด้วย winget (ลงเฉพาะผู้ใช้นี้ ไม่ต้องใช้สิทธิ์ผู้ดูแล) */
+async function ensurePython() {
+  let py = await findPython();
+  if (py) return py;
+  line("      ไม่พบ Python — กำลังติดตั้ง Python 3.12 ให้...");
+  const ok = await runCmd("winget", [
+    "install", "-e", "--id", "Python.Python.3.12", "--scope", "user", "--silent",
+    "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity",
+  ]);
+  py = await findPython();
   if (!py) {
-    line("  ✗ ไม่พบ Python รุ่น 3.10–3.12 ในเครื่องนี้");
-    line("    ติดตั้ง Python 3.12 จาก https://www.python.org/downloads/ (ติ๊ก Add python.exe to PATH)");
-    line("    แล้วกลับมาเลือกเมนู 5 อีกครั้ง — ระหว่างนี้ใช้เสียง Windows ไปก่อน");
+    line(ok ? "      ✗ ติดตั้งแล้วแต่ยังหา Python ไม่เจอ" : "      ✗ ติดตั้ง Python ให้อัตโนมัติไม่สำเร็จ");
+    line("        ติดตั้งเองจาก https://www.python.org/downloads/ (รุ่น 3.12, ติ๊ก Add python.exe to PATH)");
+    line("        แล้วเปิดไฟล์ เปิดระบบ.bat ใหม่");
+  }
+  return py;
+}
+
+const modelMark = () => path.join(voiceHome() || "", "hf-cache", ".nongbot-model-ready");
+export function modelReady() {
+  try {
+    return !!voiceHome() && fs.existsSync(modelMark());
+  } catch {
     return false;
   }
-  line(`  พบ Python ${py.version}`);
-  if (!voiceHome() || !fs.existsSync(venvPy())) {
-    const home = await chooseVoiceHome();
-    if (!home) return false;
-    saveSettings({ ttsHome: home });
-  }
+}
+
+function voiceEnv() {
+  const home = voiceHome();
+  return {
+    ...process.env,
+    DATA_DIR: dataDir(),
+    TTS_PORT: String(TTS_PORT),
+    TTS_NFE_STEP: String(readSettings().ttsNfe),
+    HF_HOME: path.join(home, "hf-cache"), // ตัวโมเดลอยู่ไดรฟ์ที่ติดตั้ง
+    TMP: path.join(home, "tmp"),
+    TEMP: path.join(home, "tmp"),
+    PYTHONUTF8: "1",
+    PYTHONIOENCODING: "utf-8",
+    TRANSFORMERS_VERBOSITY: "error",
+    HF_HUB_VERBOSITY: "error",
+    PYTHONWARNINGS: "ignore",
+  };
+}
+
+/** ติดตั้งโปรแกรมเสียง (สร้างพื้นที่ + PyTorch + โมเดลเสียงไทย) — ขั้นที่เสร็จแล้ว pip จะข้ามให้เอง */
+async function installVoiceProgram(py) {
   const home = voiceHome();
   fs.mkdirSync(path.join(home, "tmp"), { recursive: true });
   // ไฟล์ชั่วคราวระหว่างติดตั้งไปไว้ไดรฟ์เดียวกับที่ติดตั้ง (ไม่ใช่ไดรฟ์ C:)
   const pipEnv = { env: { ...process.env, TMP: path.join(home, "tmp"), TEMP: path.join(home, "tmp") } };
-  line(`  ติดตั้งที่ ${home}`);
   if (!fs.existsSync(venvPy())) {
-    line("  [1/4] สร้างพื้นที่ติดตั้ง...");
+    line("      สร้างพื้นที่ติดตั้ง...");
     if (!(await runCmd(py.cmd, [...py.pre, "-m", "venv", venvDir()]))) {
-      line("  ✗ สร้างพื้นที่ติดตั้งไม่สำเร็จ");
+      line("      ✗ สร้างพื้นที่ติดตั้งไม่สำเร็จ");
       return false;
     }
   }
-  line("  [2/4] อัปเดตตัวติดตั้ง...");
   await runCmd(venvPy(), ["-m", "pip", "install", "--no-cache-dir", "--upgrade", "pip", "-q"], pipEnv);
-  line("  [3/4] ติดตั้ง PyTorch สำหรับการ์ดจอ (ไฟล์ใหญ่ราว 2.5 GB)...");
+  line("      PyTorch สำหรับการ์ดจอ (ไฟล์ใหญ่ราว 3.4 GB — ขั้นนี้นานที่สุด)...");
   if (!(await runCmd(venvPy(), ["-m", "pip", "install", ...PIP_NET, ...TORCH_PKGS, "--extra-index-url", TORCH_INDEX], pipEnv))) {
-    line("  ✗ ติดตั้ง PyTorch ไม่สำเร็จ — ตรวจอินเทอร์เน็ตแล้วลองใหม่ที่เมนู 5");
+    line("      ✗ ติดตั้ง PyTorch ไม่สำเร็จ");
     return false;
   }
-  line("  [4/4] ติดตั้งโมเดลเสียงไทย...");
+  line("      โปรแกรมเสียงไทย...");
   if (!(await runCmd(venvPy(), ["-m", "pip", "install", ...PIP_NET, "-r", REQUIREMENTS, "--extra-index-url", TORCH_INDEX], pipEnv))) {
-    line("  ✗ ติดตั้งโมเดลเสียงไม่สำเร็จ — ตรวจอินเทอร์เน็ตแล้วลองใหม่ที่เมนู 5");
+    line("      ✗ ติดตั้งโปรแกรมเสียงไม่สำเร็จ");
     return false;
   }
   fs.writeFileSync(readyMark(), requirementsStamp(), "utf8");
-  line("  ✓ ติดตั้งเสียงน้องบอทเสร็จแล้ว (ตอนเปิดระบบครั้งแรกจะดาวน์โหลดตัวโมเดลอีกราว 1.4 GB)");
   return true;
+}
+
+/** ดาวน์โหลดตัวโมเดลเสียงไว้ล่วงหน้า (~1.4 GB) */
+async function downloadVoiceModel() {
+  const ok = await runCmd(venvPy(), [path.join(SERVICE_DIR, "app.py"), "--download"], { cwd: SERVICE_DIR, env: voiceEnv() });
+  if (ok) {
+    fs.mkdirSync(path.dirname(modelMark()), { recursive: true });
+    fs.writeFileSync(modelMark(), new Date().toISOString(), "utf8");
+  }
+  return ok;
+}
+
+/** ทุกอย่างพร้อมแล้วหรือยัง (ไม่ต้องติดตั้งเพิ่ม) */
+export function allInstalled() {
+  return voiceInstalled() && modelReady();
+}
+
+/**
+ * ติดตั้งทุกอย่างในครั้งเดียว (5 ขั้น) — ถามแค่ไดรฟ์ตอนเริ่ม แล้วปล่อยไว้ได้จนเสร็จ
+ * เน็ตหลุดกลางทาง: เปิดใหม่จะทำต่อจากขั้นที่ค้าง (ขั้นที่เสร็จแล้วข้าม)
+ * คืน true เมื่อเสียงน้องบอทพร้อมใช้
+ */
+async function installAll({ repair = false } = {}) {
+  line();
+  banner([repair ? "น้องบอท — ติดตั้งใหม่ / ซ่อมการติดตั้ง" : "น้องบอท — ติดตั้งครั้งแรก"]);
+  line(`  ต้องต่อเน็ต ดาวน์โหลดรวมราว 5 GB ใช้เวลาตามความเร็วเน็ต — ระหว่างติดตั้งปล่อยไว้ได้เลย`);
+  line();
+  // ---- เลือกที่ติดตั้ง (ถามครั้งเดียว) ----
+  const cur = voiceHome();
+  let keep = !!cur && fs.existsSync(venvPy());
+  if (keep && repair) {
+    const a = await ask(`  ติดตั้งที่เดิม (${cur}) [Enter] หรือย้ายไปไดรฟ์อื่น (พิมพ์ y): `);
+    if (/^y/i.test(a)) keep = false;
+  }
+  if (!keep) {
+    const home = await chooseVoiceHome();
+    if (!home) return false;
+    if (cur && cur.toLowerCase() !== home.toLowerCase() && fs.existsSync(cur))
+      line(`  (ที่ติดตั้งเดิม ${cur} ยังอยู่ — ลบทิ้งเองได้ถ้าไม่ใช้แล้ว)`);
+    saveSettings({ ttsHome: home });
+  }
+  line(`  ติดตั้งที่ ${voiceHome()}`);
+  if (repair) {
+    fs.rmSync(readyMark(), { force: true });
+    fs.rmSync(modelMark(), { force: true });
+  }
+  line();
+  const step = (n, label) => line(`  [${n}/5] ${label}`);
+  const fail = () => {
+    line();
+    line("  ✗ ติดตั้งไม่ครบ — ตรวจอินเทอร์เน็ต แล้วเปิดไฟล์ เปิดระบบ.bat ใหม่ จะทำต่อจากขั้นที่ค้าง");
+    line("    ระหว่างนี้น้องบอทใช้เสียง Windows ไปก่อนได้");
+    return false;
+  };
+
+  step(1, `Node.js ............ ✓ ${process.version}`);
+  const py = await (async () => {
+    step(2, "Python ............. กำลังตรวจ...");
+    return ensurePython();
+  })();
+  if (!py) return fail();
+  line(`      ✓ Python ${py.version}`);
+  step(3, "ส่วนประกอบเซิร์ฟเวอร์ ✓");
+  if (voiceInstalled()) step(4, "โปรแกรมเสียง ....... ✓ ติดตั้งไว้แล้ว");
+  else {
+    step(4, "โปรแกรมเสียง ....... กำลังติดตั้ง");
+    if (!(await installVoiceProgram(py))) return fail();
+    line("      ✓ โปรแกรมเสียงพร้อม");
+  }
+  if (modelReady()) step(5, "ตัวโมเดลเสียง ...... ✓ ดาวน์โหลดไว้แล้ว");
+  else {
+    step(5, "ตัวโมเดลเสียง ...... กำลังดาวน์โหลด (~1.4 GB)");
+    if (!(await downloadVoiceModel())) return fail();
+    line("      ✓ ตัวโมเดลเสียงพร้อม");
+  }
+  line();
+  line("  ✓ ติดตั้งเสร็จครบ");
+  return true;
+}
+
+/** ติดตั้งเสียง (เรียกจากเมนูเสียง) */
+async function installVoice() {
+  return installAll();
 }
 
 /** เปิดบริการเสียง คืน child process */
 function startVoiceService() {
-  const home = voiceHome();
   return spawn(venvPy(), [path.join(SERVICE_DIR, "app.py")], {
     cwd: SERVICE_DIR,
     stdio: ["ignore", "inherit", "inherit"],
-    env: {
-      ...process.env,
-      DATA_DIR: dataDir(),
-      TTS_PORT: String(TTS_PORT),
-      TTS_NFE_STEP: String(readSettings().ttsNfe),
-      HF_HOME: path.join(home, "hf-cache"), // ตัวโมเดลดาวน์โหลดไปไว้ไดรฟ์ที่ติดตั้ง
-      TMP: path.join(home, "tmp"),
-      TEMP: path.join(home, "tmp"),
-      PYTHONUTF8: "1",
-      PYTHONIOENCODING: "utf-8",
-      TRANSFORMERS_VERBOSITY: "error",
-      HF_HUB_VERBOSITY: "error",
-      PYTHONWARNINGS: "ignore",
-    },
+    env: voiceEnv(),
   });
 }
 
@@ -787,7 +893,7 @@ async function showSummary() {
   line(`    โมเดลค้นข้อมูล : ${s.embedModel || "(ไม่ใช้ — ค้นด้วยคำ)"}`);
   line(`    รหัสผู้ควบคุม  : ${s.pin === DEFAULT_PIN ? "✗ ยังเป็นค่าตัวอย่าง 1234 (ควรเปลี่ยน — เมนู 3)" : "ตั้งแล้ว"}`);
   line(`    พอร์ต          : ${s.port}`);
-  line(`    เสียงพูด       : ${voiceLabel(s.ttsVoice)}${s.ttsVoice !== "browser" && !voiceInstalled() ? "  ✗ ยังไม่ได้ติดตั้ง (เมนู 5)" : ""}`);
+  line(`    เสียงพูด       : ${voiceLabel(s.ttsVoice)}${s.ttsVoice !== "browser" && !voiceInstalled() ? "  ✗ ยังไม่ได้ติดตั้ง (เมนู 6)" : ""}`);
   line();
   line("  [Enter] เปิดระบบ");
   line("    1) เปลี่ยนที่อยู่ LM Studio");
@@ -795,6 +901,7 @@ async function showSummary() {
   line("    3) เปลี่ยนรหัสผู้ควบคุม");
   line("    4) เปลี่ยนพอร์ต");
   line("    5) เสียงพูด");
+  line("    6) ติดตั้งใหม่ / ซ่อมการติดตั้ง");
   line("    0) ออก");
 }
 
@@ -887,29 +994,25 @@ async function runServer() {
 // ลำดับหลัก
 // =====================================================================
 async function firstRunWizard() {
+  // ติดตั้งก่อน (ปล่อยไว้ได้ยาว ๆ) แล้วค่อยตั้งค่าที่ต้องตอบเอง
+  if (!allInstalled()) {
+    const installed = await installAll();
+    saveSettings({ ttsVoice: installed ? "local" : "browser" });
+  } else saveSettings({ ttsVoice: "local" });
   line();
-  banner(["น้องบอท — ตั้งค่าครั้งแรก (4 ขั้น)"]);
+  banner(["น้องบอท — ตั้งค่าครั้งแรก (3 ขั้น)"]);
+  line("  ต้องมี LM Studio ในเครื่องนี้: ลงจาก https://lmstudio.ai → โหลดโมเดลแชต (เช่น Qwen3.5 4B)");
+  line("  → แท็บ Developer → เปิด Start Server (พอร์ต 1234)");
   line();
-  line("  ขั้นที่ 1/4: เชื่อม LM Studio");
+  line("  ขั้นที่ 1/3: เชื่อม LM Studio");
   await stepLmUrl();
   line();
-  line("  ขั้นที่ 2/4: เลือกโมเดล");
+  line("  ขั้นที่ 2/3: เลือกโมเดล");
   const ok = await stepModels();
   if (!ok) line("  (ข้ามไปก่อนได้ — เลือกทีหลังที่เมนู 2)");
   line();
-  line("  ขั้นที่ 3/4: ตั้งรหัสผู้ควบคุม");
+  line("  ขั้นที่ 3/3: ตั้งรหัสผู้ควบคุม");
   await stepPin({ allowSkip: false });
-  line();
-  line("  ขั้นที่ 4/4: เสียงพูด");
-  if (voiceInstalled()) {
-    line("  ✓ ติดตั้งเสียงน้องบอทไว้แล้ว");
-    saveSettings({ ttsVoice: "local" });
-  } else {
-    const a = await ask("  ติดตั้งเสียงน้องบอทตอนนี้ไหม? ดาวน์โหลดราว 3–4 GB (Enter = ติดตั้ง, n = ใช้เสียง Windows ไปก่อน): ");
-    const installed = a.toLowerCase() !== "n" && (await installVoice());
-    saveSettings({ ttsVoice: installed ? "local" : "browser" });
-    if (!installed) line("  ใช้เสียง Windows ไปก่อน — ติดตั้งทีหลังได้ที่เมนู 5");
-  }
   saveSettings({ setupDone: true });
   line();
   line("  ✓ ตั้งค่าเสร็จแล้ว ครั้งต่อไปเปิดไฟล์นี้แล้วกด Enter ได้เลย");
@@ -934,7 +1037,9 @@ async function main() {
     else if (c === "3") await stepPin({ allowSkip: true });
     else if (c === "4") await stepPort();
     else if (c === "5") await stepVoice();
-    else if (c === "0" || c === "q") break;
+    else if (c === "6") {
+      if (await installAll({ repair: true })) saveSettings({ ttsVoice: "local" });
+    } else if (c === "0" || c === "q") break;
     else line("  ✗ ไม่มีตัวเลือกนี้");
   }
   rl.close();
