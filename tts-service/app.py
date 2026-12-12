@@ -24,15 +24,28 @@ DATA_DIR = os.path.abspath(os.environ.get("DATA_DIR") or os.path.join(HERE, ".."
 VOICE_DIR = os.path.join(DATA_DIR, "voice")
 DEFAULT_VOICE_DIR = os.path.join(HERE, "default-voice")
 PORT = int(os.environ.get("TTS_PORT") or 8020)
-HF_HOME = os.environ.get("HF_HOME")  # ที่เก็บตัวโมเดล (ตั้งจากหน้าต่างเปิดระบบ ให้อยู่ไดรฟ์เดียวกับที่ติดตั้ง)
+HF_HOME = os.environ.get("HF_HOME")
+# ความละเอียดตัวเลขของโมเดล: auto = ลอง fp16 ก่อน ถ้าการ์ดให้ผลเสีย (เช่น GTX 16xx ได้ NaN) สลับเป็น fp32 เอง
+PRECISION = (os.environ.get("TTS_PRECISION") or "auto").lower()
 SAMPLE_RATE = 24000
 MAX_CHARS = 400
-NFE_STEP = 32
+
+
+def _nfe_from_env() -> int:
+    """จำนวนขั้นการสร้างเสียง: มาก = เสียงชัดกว่าแต่ช้ากว่า (ตั้งจากเมนูทดสอบความเร็วในหน้าต่างเปิดระบบ)"""
+    try:
+        n = int(os.environ.get("TTS_NFE_STEP") or 32)
+    except ValueError:
+        n = 32
+    return min(64, max(8, n))
+
+
+NFE_STEP = _nfe_from_env()
 CFG = 2.0
 
 app = FastAPI()
 _lock = threading.Lock()
-_state = {"tts": None, "device": None, "error": None, "loading": True}
+_state = {"tts": None, "device": None, "error": None, "loading": True, "precision": None}
 _ref_cache = {"id": None, "audio": None, "text": None, "tmp": None}
 
 
@@ -95,12 +108,93 @@ def load_model():
         with contextlib.redirect_stdout(io.StringIO()):
             _state["tts"] = TTS(model="v1", hf_cache_dir=cache)
             prepared_reference()
-        log(f"โหลดโมเดลเสียงเสร็จใน {time.time() - t0:.0f} วินาที พร้อมใช้งาน")
+        with _lock:
+            choose_precision()
+        log(f"โหลดโมเดลเสียงเสร็จใน {time.time() - t0:.0f} วินาที พร้อมใช้งาน (โหมด {_state['precision']})")
     except Exception as e:  # noqa: BLE001 — แสดงให้ผู้ใช้เห็นในหน้าต่าง แล้วให้ Node ใช้เสียงสำรอง
+        _state["tts"] = None
         _state["error"] = str(e)
         log(f"โหลดโมเดลเสียงไม่สำเร็จ: {e}")
     finally:
         _state["loading"] = False
+
+
+def audio_is_valid(wav) -> bool:
+    """เสียงใช้ได้จริง: ไม่มี NaN/inf และไม่ใช่สัญญาณค้างเป็นเส้นตรง (ซึ่งเล่นแล้วเงียบ)"""
+    a = np.asarray(wav, dtype=np.float32).reshape(-1)
+    if a.size == 0 or not np.isfinite(a).all():
+        return False
+    return float(a.std()) > 1e-3 and float(np.abs(a).max()) < 1.5
+
+
+def run_infer(text: str, speed: float):
+    from f5_tts_th.utils_infer import infer_process
+
+    tts = _state["tts"]
+    ref_audio, ref_text = prepared_reference()
+    # โมเดลพิมพ์ข้อความ/แถบความคืบหน้าทุกประโยค — เก็บเงียบไว้ ไม่ให้รกหน้าต่างเปิดระบบ
+    quiet = io.StringIO()
+    with contextlib.redirect_stdout(quiet), contextlib.redirect_stderr(quiet):
+        wav, sr, _ = infer_process(
+            ref_audio,
+            ref_text,
+            text,
+            tts.f5_model,
+            tts.vocoder,
+            mel_spec_type=tts.vocoder_name,
+            show_info=lambda *_: None,
+            nfe_step=NFE_STEP,
+            cfg_strength=CFG,
+            speed=speed,
+            set_max_chars=100,
+            use_ipa=False,
+        )
+    return wav, sr
+
+
+def use_fp32():
+    _state["tts"].f5_model = _state["tts"].f5_model.float()
+    _state["precision"] = "fp32"
+
+
+def use_fp16():
+    _state["tts"].f5_model = _state["tts"].f5_model.half()
+    _state["precision"] = "fp16"
+
+
+def timed_test():
+    """สร้างเสียงทดสอบสั้น ๆ คืน (เสียงใช้ได้ไหม, วินาทีที่ใช้)"""
+    t0 = time.time()
+    wav, _ = run_infer("ทดสอบเสียง", 1.0)
+    return audio_is_valid(wav), time.time() - t0
+
+
+def choose_precision():
+    """เลือกโหมดที่ทั้งเสียงถูกและเร็วกว่า
+    - การ์ดบางรุ่น (GTX 16xx กับ PyTorch บางรุ่น) โหมดเร็ว fp16 ได้เสียงเสีย
+    - บางรุ่นได้เสียงถูกแต่ fp16 กลับช้ากว่า fp32 หลายเท่า (ไม่มี Tensor Core)
+    - การ์ด RTX ส่วนใหญ่ fp16 เร็วกว่าและกินหน่วยความจำน้อยกว่า"""
+    if PRECISION == "fp32" or _state["device"] != "cuda":
+        use_fp32()
+        return
+    _state["precision"] = "fp16"
+    if PRECISION == "fp16":
+        return
+    ok16, _ = timed_test()  # ครั้งแรกรวมเวลาอุ่นเครื่อง — ใช้ดูแค่ว่าเสียงถูกไหม
+    if not ok16:
+        log("การ์ดจอนี้ใช้โหมดเร็ว (fp16) แล้วเสียงเสีย — สลับเป็นโหมดละเอียด (fp32) ให้อัตโนมัติ")
+        use_fp32()
+        ok32, _ = timed_test()
+        if not ok32:
+            raise RuntimeError("สร้างเสียงทดสอบไม่สำเร็จทั้งสองโหมด")
+        return
+    _, t16 = timed_test()
+    use_fp32()
+    ok32, t32 = timed_test()
+    if ok32 and t32 < t16 * 0.8:
+        log(f"การ์ดจอนี้โหมด fp32 เร็วกว่า ({t32:.1f} กับ {t16:.1f} วินาที) — ใช้ fp32")
+        return
+    use_fp16()
 
 
 class SynthRequest(BaseModel):
@@ -112,48 +206,34 @@ class SynthRequest(BaseModel):
 def health():
     _, _, source = find_reference()
     return {
-        "ok": _state["tts"] is not None,
+        "ok": _state["tts"] is not None and not _state["loading"],
         "loading": _state["loading"],
         "device": _state["device"],
         "error": _state["error"],
         "voice": source,
+        "precision": _state["precision"],
+        "nfe": NFE_STEP,
     }
 
 
 @app.post("/synthesize")
 def synthesize(req: SynthRequest):
-    tts = _state["tts"]
-    if tts is None:
+    if _state["tts"] is None or _state["loading"]:
         raise HTTPException(503, "model not ready")
     text = normalize(req.text)[:MAX_CHARS]
     if not text:
         raise HTTPException(400, "empty text")
     speed = min(1.5, max(0.5, float(req.speed or 1.0)))
-    from f5_tts_th.utils_infer import infer_process
-
     with _lock:  # การ์ดจอใบเดียว ทำทีละประโยค
         try:
-            ref_audio, ref_text = prepared_reference()
-            # โมเดลพิมพ์ข้อความ/แถบความคืบหน้าทุกประโยค — เก็บเงียบไว้ ไม่ให้รกหน้าต่างเปิดระบบ
-            quiet = io.StringIO()
-            with contextlib.redirect_stdout(quiet), contextlib.redirect_stderr(quiet):
-                wav, sr, _ = infer_process(
-                    ref_audio,
-                    ref_text,
-                    text,
-                    tts.f5_model,
-                    tts.vocoder,
-                    mel_spec_type=tts.vocoder_name,
-                    show_info=lambda *_: None,
-                    nfe_step=NFE_STEP,
-                    cfg_strength=CFG,
-                    speed=speed,
-                    set_max_chars=100,
-                    use_ipa=False,
-                )
+            wav, sr = run_infer(text, speed)
         except Exception as e:  # noqa: BLE001
             log(f"สร้างเสียงไม่สำเร็จ: {e}")
             raise HTTPException(500, "synthesis failed") from e
+    if not audio_is_valid(wav):
+        # ไม่ส่งเสียงเสียไปให้จอ — จอจะใช้เสียง Windows แทน
+        log("สร้างเสียงได้ผลเสีย (ไม่มีเสียงพูด) — ให้จอใช้เสียงสำรองแทน")
+        raise HTTPException(500, "invalid audio")
     wav = np.asarray(wav, dtype=np.float32).reshape(-1)
     buf = io.BytesIO()
     sf.write(buf, wav, sr or SAMPLE_RATE, format="WAV", subtype="PCM_16")

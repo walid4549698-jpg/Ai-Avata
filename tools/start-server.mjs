@@ -60,6 +60,7 @@ function readSettings() {
     setupDone: getEnv(t, "SETUP_DONE") === "1",
     ttsVoice: getEnv(t, "TTS_VOICE") === "browser" ? "browser" : "local",
     ttsSpeed: Math.min(1.5, Math.max(0.5, Number(getEnv(t, "TTS_SPEED")) || 1)),
+    ttsNfe: Math.min(64, Math.max(8, Number(getEnv(t, "TTS_NFE")) || 32)),
   };
 }
 
@@ -74,6 +75,7 @@ function saveSettings(patch) {
     setupDone: "SETUP_DONE",
     ttsVoice: "TTS_VOICE",
     ttsSpeed: "TTS_SPEED",
+    ttsNfe: "TTS_NFE",
     ttsHome: "TTS_HOME",
   };
   for (const [k, v] of Object.entries(patch)) {
@@ -263,8 +265,9 @@ const venvPy = () => path.join(venvDir(), "Scripts", "python.exe");
 const readyMark = () => path.join(venvDir(), ".nongbot-ready");
 const SERVICE_DIR = path.join(ROOT, "tts-service");
 const REQUIREMENTS = path.join(SERVICE_DIR, "requirements.txt");
-const TORCH_INDEX = "https://download.pytorch.org/whl/cu124";
-const TORCH_PKGS = ["torch==2.4.0+cu124", "torchaudio==2.4.0+cu124"];
+// CUDA 12.8 รองรับทั้งการ์ดรุ่นใหม่ (RTX 50 / Blackwell) และรุ่นเก่า (GTX 16 / RTX 20–40) — รุ่น cu124 ใช้กับ RTX 50 ไม่ได้
+const TORCH_INDEX = "https://download.pytorch.org/whl/cu128";
+const TORCH_PKGS = ["torch==2.7.1+cu128", "torchaudio==2.7.1+cu128"];
 const TTS_PORT = 8020;
 // เน็ตหลุดกลางทางบ่อยกับไฟล์ใหญ่ — ให้ pip ลองใหม่และดาวน์โหลดต่อจากเดิม และไม่เก็บไฟล์ดาวน์โหลดไว้ในไดรฟ์ C:
 const PIP_NET = ["--no-cache-dir", "--retries", "10", "--timeout", "120", "--resume-retries", "10"];
@@ -427,6 +430,7 @@ function startVoiceService() {
       ...process.env,
       DATA_DIR: dataDir(),
       TTS_PORT: String(TTS_PORT),
+      TTS_NFE_STEP: String(readSettings().ttsNfe),
       HF_HOME: path.join(home, "hf-cache"), // ตัวโมเดลดาวน์โหลดไปไว้ไดรฟ์ที่ติดตั้ง
       TMP: path.join(home, "tmp"),
       TEMP: path.join(home, "tmp"),
@@ -489,15 +493,15 @@ function playFile(file) {
 
 const SAMPLE_TEXT = "สวัสดีครับ น้องบอทยินดีต้อนรับทุกคนนะครับ มีอะไรให้ช่วยถามได้เลยครับ";
 
-async function listenSample() {
+/** เปิดบริการเสียงชั่วคราว (ถ้ายังไม่เปิด) แล้วเรียก fn — ปิดให้เองเมื่อเสร็จ */
+async function withVoiceService(purpose, fn) {
   if (!voiceInstalled()) {
     line("  ✗ ยังไม่ได้ติดตั้งเสียงน้องบอท (เลือกข้อ 1 ก่อน)");
     return;
   }
-  const s = readSettings();
   let child = null;
   if (!(await voiceHealth())?.ok) {
-    line("  เปิดบริการเสียงชั่วคราวเพื่อลองฟัง (โหลดโมเดลอาจใช้เวลาสักครู่)...");
+    line(`  เปิดบริการเสียงชั่วคราวเพื่อ${purpose} (โหลดโมเดลอาจใช้เวลาสักครู่)...`);
     child = startVoiceService();
     if (!(await waitVoiceReady(child))) {
       line("  ✗ เปิดบริการเสียงไม่สำเร็จ — ดูข้อความด้านบน");
@@ -506,24 +510,134 @@ async function listenSample() {
     }
   }
   try {
-    line("  กำลังสร้างเสียงตัวอย่าง...");
-    const r = await fetch(`http://127.0.0.1:${TTS_PORT}/synthesize`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: SAMPLE_TEXT, speed: s.ttsSpeed }),
-      signal: AbortSignal.timeout(120000),
-    });
-    if (!r.ok) throw new Error(String(r.status));
-    const file = path.join(os.tmpdir(), `nongbot-voice-sample-${process.pid}.wav`);
-    fs.writeFileSync(file, Buffer.from(await r.arrayBuffer()));
-    line("  ▶ กำลังเล่น...");
-    await playFile(file);
-    fs.rmSync(file, { force: true });
-  } catch {
-    line("  ✗ สร้างเสียงไม่สำเร็จ — ดูข้อความด้านบน");
+    await fn();
   } finally {
     if (child) child.kill();
   }
+}
+
+/** ขอเสียงจากบริการเสียง คืน { wav, ms } */
+async function synthOnce(text, speed, timeoutMs = 180000) {
+  const t0 = Date.now();
+  const r = await fetch(`http://127.0.0.1:${TTS_PORT}/synthesize`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text, speed }),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  const wav = Buffer.from(await r.arrayBuffer());
+  return { wav, ms: Date.now() - t0 };
+}
+
+/** ความยาวไฟล์ WAV เป็นวินาที (อ่านจากหัวไฟล์) */
+export function wavSeconds(buf) {
+  if (buf.length < 44 || buf.toString("ascii", 0, 4) !== "RIFF") return 0;
+  const byteRate = buf.readUInt32LE(28);
+  let off = 12;
+  while (off + 8 <= buf.length) {
+    const id = buf.toString("ascii", off, off + 4);
+    const size = buf.readUInt32LE(off + 4);
+    if (id === "data") return byteRate ? Math.min(size, buf.length - off - 8) / byteRate : 0;
+    off += 8 + size + (size % 2);
+  }
+  return 0;
+}
+
+async function listenSample() {
+  const s = readSettings();
+  await withVoiceService("ลองฟัง", async () => {
+    try {
+      line("  กำลังสร้างเสียงตัวอย่าง...");
+      const { wav } = await synthOnce(SAMPLE_TEXT, s.ttsSpeed, 120000);
+      const file = path.join(os.tmpdir(), `nongbot-voice-sample-${process.pid}.wav`);
+      fs.writeFileSync(file, wav);
+      line("  ▶ กำลังเล่น...");
+      await playFile(file);
+      fs.rmSync(file, { force: true });
+    } catch {
+      line("  ✗ สร้างเสียงไม่สำเร็จ — ดูข้อความด้านบน");
+    }
+  });
+}
+
+// ประโยคยาวแบบคำตอบจริง (ระบบแบ่งคำตอบเป็นท่อนละไม่เกินราว 90 ตัวอักษร ท่อนแรกต้องสร้างทันก่อนจอรอไม่ไหว)
+const SPEED_TEXTS = [
+  "ครับ ว่ายังไงครับ",
+  "โรงเรียนเปิดเจ็ดโมงครึ่ง และเข้าแถวแปดโมงตรงครับ",
+  "ห้องพยาบาลอยู่ชั้นล่างของอาคารหนึ่ง ใกล้กับห้องประชาสัมพันธ์ เดินตรงไปแล้วเลี้ยวซ้ายได้เลยครับ",
+];
+const DISPLAY_WAIT_SEC = 9; // จอรอเสียงท่อนแรกได้นานเท่านี้ ก่อนเปลี่ยนไปใช้เสียง Windows
+export const NFE_CHOICES = [
+  { n: 32, label: "ชัดที่สุด (ค่าเริ่มต้น)" },
+  { n: 24, label: "ชัด เร็วขึ้นราว 1 ใน 4" },
+  { n: 16, label: "เร็วเกือบเท่าตัว เสียงอาจด้อยลงนิดหน่อย" },
+];
+
+/** สรุปผลจากเวลาที่ช้าที่สุด (วินาที) */
+export function speedVerdict(worstSec) {
+  if (worstSec <= 3) return { level: "good", text: "✓ เร็วพอ — เสียงเริ่มพูดได้ภายในไม่กี่วินาทีหลังเอไอตอบ" };
+  if (worstSec <= DISPLAY_WAIT_SEC - 1)
+    return { level: "ok", text: "△ ใช้ได้ แต่ผู้ฟังต้องรอนานหน่อย — ลองลดขั้นการสร้างเสียงลงจะเร็วขึ้น" };
+  return {
+    level: "slow",
+    text: `✗ ช้าเกิน — จอรอได้ราว ${DISPLAY_WAIT_SEC} วินาที แล้วจะพูดด้วยเสียง Windows แทน ควรลดขั้นการสร้างเสียงลง`,
+  };
+}
+
+async function gpuMemory() {
+  const out = await capture("nvidia-smi", ["--query-gpu=name,memory.used,memory.total", "--format=csv,noheader,nounits"]);
+  const first = out.split(/\r?\n/)[0];
+  const m = first && first.split(",").map((x) => x.trim());
+  return m && m.length >= 3 ? { name: m[0], used: Number(m[1]) / 1024, total: Number(m[2]) / 1024 } : null;
+}
+
+async function stepNfe() {
+  const s = readSettings();
+  line(`  ขั้นการสร้างเสียง (ยิ่งน้อยยิ่งเร็ว) — ตอนนี้ ${s.ttsNfe}`);
+  NFE_CHOICES.forEach((c, i) => line(`    ${i + 1}) ${c.n} ขั้น — ${c.label}`));
+  const a = await ask("  เลือก [กด Enter = ไม่เปลี่ยน]: ");
+  const c = NFE_CHOICES[Number(a) - 1];
+  if (!a || !c) return false;
+  if (c.n === s.ttsNfe) return false;
+  saveSettings({ ttsNfe: c.n });
+  line(`  ✓ ตั้งเป็น ${c.n} ขั้น`);
+  return true;
+}
+
+async function speedTest() {
+  const s = readSettings();
+  line("  วัดเวลาสร้างเสียงจริงในเครื่องนี้");
+  line("  เคล็ดลับ: เปิด LM Studio และโหลดโมเดลแชตไว้ก่อน ผลจะตรงกับตอนใช้งานจริง (การ์ดจอใบเดียวใช้ร่วมกัน)");
+  let again = false;
+  await withVoiceService("ทดสอบความเร็ว", async () => {
+    const h = await voiceHealth();
+    if (h?.nfe && h.nfe !== s.ttsNfe) line(`  ! บริการเสียงที่เปิดอยู่ใช้ ${h.nfe} ขั้น (ไม่ตรงกับค่าที่ตั้ง ${s.ttsNfe}) — ผลนี้เป็นของ ${h.nfe} ขั้น`);
+    line(`  อุปกรณ์: ${h?.device === "cuda" ? "การ์ดจอ" : h?.device || "?"}  โหมด: ${h?.precision || "?"}  ขั้นการสร้างเสียง: ${h?.nfe || s.ttsNfe}`);
+    try {
+      line("  อุ่นเครื่อง...");
+      await synthOnce("ทดสอบ", s.ttsSpeed);
+      let worst = 0;
+      for (const [i, text] of SPEED_TEXTS.entries()) {
+        const { wav, ms } = await synthOnce(text, s.ttsSpeed);
+        const sec = ms / 1000;
+        worst = Math.max(worst, sec);
+        line(`    ประโยค ${i + 1} (${text.length} ตัวอักษร): สร้าง ${sec.toFixed(1)} วินาที → ได้เสียงยาว ${wavSeconds(wav).toFixed(1)} วินาที`);
+      }
+      const g = await gpuMemory();
+      if (g) line(`  การ์ดจอ ${g.name}: ใช้ไป ${g.used.toFixed(1)} จาก ${g.total.toFixed(1)} GB`);
+      line(`  ${speedVerdict(worst).text}`);
+    } catch (e) {
+      line(`  ✗ ทดสอบไม่สำเร็จ (${e.message}) — ดูข้อความด้านบน`);
+      return;
+    }
+    line();
+    if (await stepNfe()) {
+      const a = await ask("  ทดสอบอีกครั้งด้วยค่าใหม่ไหม (y/n) [Enter = y]: ");
+      again = a === "" || /^y/i.test(a);
+    }
+  });
+  if (again) await speedTest();
 }
 
 async function setReferenceVoice() {
@@ -583,6 +697,7 @@ async function stepVoice() {
     line(`    ตอนนี้ใช้   : ${voiceLabel(s.ttsVoice)}`);
     line(`    เสียงต้นแบบ : ${hasCustomVoice() ? "เสียงที่ตั้งเอง" : "เสียงตัวอย่างที่มากับโปรแกรม"}`);
     line(`    ความเร็วพูด : ${s.ttsSpeed}`);
+    line(`    ขั้นการสร้างเสียง : ${s.ttsNfe}`);
     line(`    ติดตั้งแล้ว  : ${voiceInstalled() ? `✓ (${voiceHome()})` : "✗ ยังไม่ได้ติดตั้ง"}`);
     line("    1) ใช้เสียงน้องบอท (โมเดลเสียงในเครื่องประมวลผล)");
     line("    2) ใช้เสียง Windows ในเครื่องแสดงผล");
@@ -590,6 +705,7 @@ async function stepVoice() {
     line("    4) กลับไปใช้เสียงตัวอย่าง");
     line("    5) ปรับความเร็วพูด");
     line("    6) ลองฟัง");
+    line("    7) ทดสอบความเร็ว / ปรับขั้นการสร้างเสียง");
     line("    0) กลับ");
     const c = await ask("  เลือก: ");
     if (c === "1") {
@@ -612,6 +728,7 @@ async function stepVoice() {
       line("  ✓ กลับไปใช้เสียงตัวอย่างแล้ว");
     } else if (c === "5") await stepSpeed();
     else if (c === "6") await listenSample();
+    else if (c === "7") await speedTest();
     else if (c === "0" || c === "") return;
     else line("  ✗ ไม่มีตัวเลือกนี้");
   }
@@ -735,6 +852,7 @@ async function runServer() {
       OPERATOR_PIN: s.pin,
       TTS_VOICE: voiceMode,
       TTS_SPEED: String(s.ttsSpeed),
+      TTS_NFE: String(s.ttsNfe),
       TTS_URL: `http://127.0.0.1:${TTS_PORT}`,
       DATA_DIR: dataDir(),
     },

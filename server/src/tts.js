@@ -55,7 +55,7 @@ export function voiceId() {
 export function keyFor(text, preset = presetKey()) {
   return crypto
     .createHash("sha256")
-    .update(`${preset}|${voiceId()}|${config.ttsSpeed}|${text}`, "utf8")
+    .update(`${preset}|${voiceId()}|${config.ttsSpeed}|${config.ttsNfe}|${text}`, "utf8")
     .digest("hex")
     .slice(0, 32);
 }

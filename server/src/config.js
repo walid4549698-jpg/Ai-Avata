@@ -41,6 +41,8 @@ export const config = {
   ttsVoice: process.env.TTS_VOICE || "local",
   ttsUrl: (process.env.TTS_URL || "http://127.0.0.1:8020").replace(/\/+$/, ""),
   ttsSpeed: Math.min(1.5, Math.max(0.5, Number(process.env.TTS_SPEED) || 1)),
+  // ขั้นการสร้างเสียงของบริการเสียง (ใช้แยกไฟล์เสียงที่เก็บไว้ เมื่อเปลี่ยนค่าจะได้สร้างใหม่)
+  ttsNfe: Math.min(64, Math.max(8, Number(process.env.TTS_NFE) || 32)),
   operatorPin: process.env.OPERATOR_PIN || "1234",
   listenGate: process.env.LISTEN_GATE || "wakeword",
   visionUrl: process.env.VISION_URL || "",
