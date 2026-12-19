@@ -10,6 +10,18 @@ import path from "node:path";
 import readline from "node:readline/promises";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import {
+  PROVIDERS,
+  CHOICES,
+  DEFAULTS,
+  providerKey,
+  settingsFromEnv,
+  missingSettings,
+  describeVoice,
+  maskKey,
+  synthesizeWith,
+} from "../server/src/tts-providers.js";
+import { QUIZ_DEFAULTS, QUIZ_LIMITS, quizRules, describeRules } from "../server/src/quiz-rules.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const ENV_PATH = path.join(ROOT, ".env");
@@ -44,8 +56,23 @@ export function getEnv(text, key) {
 
 export function setEnv(text, key, value) {
   const re = new RegExp(`^${key}=.*$`, "m");
-  if (re.test(text)) return text.replace(re, `${key}=${value}`);
-  return text.replace(/\s*$/, "\n") + `${key}=${value}\n`;
+  const entry = `${key}=${String(value ?? "").replace(/[\r\n]+/g, " ").trim()}`;
+  // ใช้ฟังก์ชันแทนข้อความ — ค่าที่มี $ (เช่นในคีย์ API) จะได้ไม่ถูกตีความเป็นรูปแบบพิเศษ
+  if (re.test(text)) return text.replace(re, () => entry);
+  return text.replace(/\s*$/, "\n") + `${entry}\n`;
+}
+
+/** บันทึกค่าลง .env ตามชื่อตัวแปรตรง ๆ (ใช้กับค่าของ API เสียง) */
+function saveEnvVars(vars) {
+  let t = loadEnvText();
+  for (const [k, v] of Object.entries(vars)) t = setEnv(t, k, v);
+  fs.writeFileSync(ENV_PATH, t, "utf8");
+}
+
+/** ค่าของแหล่งเสียงทั้งหมดจาก .env (คีย์ รุ่น เสียง) */
+function apiSettings() {
+  const t = loadEnvText();
+  return { ...settingsFromEnv((k) => getEnv(t, k)), url: `http://127.0.0.1:${TTS_PORT}` };
 }
 
 /** อ่านค่าที่ผู้ใช้ตั้งได้ทั้งหมด */
@@ -58,7 +85,7 @@ function readSettings() {
     pin: getEnv(t, "OPERATOR_PIN") || DEFAULT_PIN,
     port: Number(getEnv(t, "PORT")) || 8080,
     setupDone: getEnv(t, "SETUP_DONE") === "1",
-    ttsVoice: getEnv(t, "TTS_VOICE") === "browser" ? "browser" : "local",
+    ttsVoice: providerKey(getEnv(t, "TTS_VOICE")),
     ttsSpeed: Math.min(1.5, Math.max(0.5, Number(getEnv(t, "TTS_SPEED")) || 1)),
     ttsNfe: Math.min(64, Math.max(8, Number(getEnv(t, "TTS_NFE")) || 32)),
   };
@@ -650,8 +677,36 @@ export function wavSeconds(buf) {
   return 0;
 }
 
+/** ขอเสียงตัวอย่างจาก API ที่เลือก แล้วเล่นให้ฟัง — คืน true ถ้าได้เสียง */
+async function playApiSample(provider, text = SAMPLE_TEXT) {
+  const label = PROVIDERS[provider].label;
+  line(`  กำลังขอเสียงจาก ${label} ...`);
+  try {
+    const t0 = Date.now();
+    const wav = await synthesizeWith(provider, text, { ...apiSettings(), speed: readSettings().ttsSpeed });
+    line(`  ✓ ได้เสียงใน ${((Date.now() - t0) / 1000).toFixed(1)} วินาที (เสียงยาว ${wavSeconds(wav).toFixed(1)} วินาที)`);
+    const file = path.join(os.tmpdir(), `nongbot-voice-sample-${process.pid}.wav`);
+    fs.writeFileSync(file, wav);
+    line("  ▶ กำลังเล่น...");
+    await playFile(file);
+    fs.rmSync(file, { force: true });
+    return true;
+  } catch (e) {
+    line(`  ✗ ${e.message}`);
+    return false;
+  }
+}
+
 async function listenSample() {
   const s = readSettings();
+  if (s.ttsVoice === "browser") {
+    line("  เสียง Windows เล่นที่เครื่องแสดงผล ลองฟังจากหน้าต่างนี้ไม่ได้");
+    return;
+  }
+  if (s.ttsVoice !== "local") {
+    await playApiSample(s.ttsVoice);
+    return;
+  }
   await withVoiceService("ลองฟัง", async () => {
     try {
       line("  กำลังสร้างเสียงตัวอย่าง...");
@@ -711,8 +766,35 @@ async function stepNfe() {
   return true;
 }
 
+/** วัดเวลาที่ API ใช้สร้างเสียง (รวมเวลาเดินทางทางอินเทอร์เน็ต) */
+async function apiSpeedTest(provider) {
+  const s = readSettings();
+  line(`  วัดเวลาสร้างเสียงจาก ${PROVIDERS[provider].label} (รวมเวลาเดินทางทางอินเทอร์เน็ต)`);
+  let worst = 0;
+  for (const [i, text] of SPEED_TEXTS.entries()) {
+    try {
+      const t0 = Date.now();
+      const wav = await synthesizeWith(provider, text, { ...apiSettings(), speed: s.ttsSpeed });
+      const sec = (Date.now() - t0) / 1000;
+      worst = Math.max(worst, sec);
+      line(`    ประโยค ${i + 1} (${text.length} ตัวอักษร): ${sec.toFixed(1)} วินาที → ได้เสียงยาว ${wavSeconds(wav).toFixed(1)} วินาที`);
+    } catch (e) {
+      line(`  ✗ ทดสอบไม่สำเร็จ: ${e.message}`);
+      return;
+    }
+  }
+  if (worst <= 3) line("  ✓ เร็วพอ — เสียงเริ่มพูดได้ภายในไม่กี่วินาทีหลังเอไอตอบ");
+  else if (worst <= DISPLAY_WAIT_SEC - 1) line("  △ ใช้ได้ แต่ผู้ฟังต้องรอนานหน่อย");
+  else line(`  ✗ ช้าเกิน — จอรอได้ราว ${DISPLAY_WAIT_SEC} วินาที แล้วจะพูดด้วยเสียง Windows แทน`);
+}
+
 async function speedTest() {
   const s = readSettings();
+  if (s.ttsVoice === "browser") {
+    line("  เสียง Windows สร้างที่เครื่องแสดงผล ไม่ต้องทดสอบความเร็ว");
+    return;
+  }
+  if (s.ttsVoice !== "local") return apiSpeedTest(s.ttsVoice);
   line("  วัดเวลาสร้างเสียงจริงในเครื่องนี้");
   line("  เคล็ดลับ: เปิด LM Studio และโหลดโมเดลแชตไว้ก่อน ผลจะตรงกับตอนใช้งานจริง (การ์ดจอใบเดียวใช้ร่วมกัน)");
   let again = false;
@@ -795,23 +877,137 @@ async function stepSpeed() {
   line(`  ✓ ความเร็วพูด ${n}`);
 }
 
+// ---------- เสียงจาก API ภายนอก ----------
+const API_PROVIDERS = ["gemini", "azure", "elevenlabs", "custom"];
+
+/** ถามค่า: Enter = ใช้ค่าเดิม, พิมพ์ - = ลบค่า */
+async function askValue(label, current, { secret = false, clearable = false } = {}) {
+  const show = secret ? maskKey(current) : current || "(ว่าง)";
+  const a = (await ask(`  ${label} [Enter = ${show}${clearable && current ? ", พิมพ์ - = ลบ" : ""}]: `)).replace(/^["']|["']$/g, "").trim();
+  if (!a) return current;
+  if (clearable && a === "-") return "";
+  return a;
+}
+
+/** เลือกจากรายการ หรือพิมพ์ชื่อเอง */
+async function pickChoice(title, choices, current) {
+  line(`  ${title}`);
+  choices.forEach((c, i) => line(`    ${i + 1}) ${c.id} — ${c.label}${c.id === current ? "  ← ใช้อยู่" : ""}`));
+  const a = await ask(`  พิมพ์เลข หรือพิมพ์ชื่ออื่นเอง [Enter = ${current}]: `);
+  if (!a) return current;
+  const n = Number(a);
+  if (Number.isInteger(n) && choices[n - 1]) return choices[n - 1].id;
+  return a.trim();
+}
+
+async function configureGemini() {
+  const g = apiSettings().gemini;
+  line("  Google Gemini — สร้าง API key ได้ที่ https://aistudio.google.com/apikey");
+  line("  (ตั้งความเร็วพูดกับ Gemini ไม่ได้ ใช้ \"สไตล์การพูด\" บอกแทน เช่น พูดช้า ๆ ชัด ๆ)");
+  const key = await askValue("API key", g.key, { secret: true });
+  const model = await pickChoice("รุ่นโมเดลเสียง:", CHOICES.geminiModels, g.model);
+  const voice = await pickChoice("เสียง:", CHOICES.geminiVoices, g.voice);
+  line("  สไตล์การพูด = บอกน้ำเสียงเป็นคำพูด เช่น ร่าเริง น่ารัก สดใส เหมือนเด็กผู้ชายตัวการ์ตูน");
+  const style = await askValue("สไตล์การพูด", g.style, { clearable: true });
+  saveEnvVars({ GEMINI_API_KEY: key, GEMINI_TTS_MODEL: model, GEMINI_TTS_VOICE: voice, GEMINI_TTS_STYLE: style });
+}
+
+async function configureAzure() {
+  const a = apiSettings().azure;
+  line("  Microsoft Azure Speech — สร้าง Speech service ใน https://portal.azure.com แล้วดูคีย์และภูมิภาคที่หน้า Keys and Endpoint");
+  const key = await askValue("คีย์ (Key 1 หรือ Key 2)", a.key, { secret: true });
+  const region = await askValue("ภูมิภาค (region) เช่น southeastasia, eastasia, eastus", a.region || DEFAULTS.azureRegion);
+  const voice = await pickChoice("เสียง:", CHOICES.azureVoices, a.voice);
+  saveEnvVars({ AZURE_SPEECH_KEY: key, AZURE_SPEECH_REGION: region, AZURE_TTS_VOICE: voice });
+}
+
+async function configureElevenLabs() {
+  const e = apiSettings().elevenlabs;
+  line("  ElevenLabs — สร้าง API key ที่ https://elevenlabs.io/app/settings/api-keys");
+  line("  Voice ID ดูได้ที่หน้า Voices → เลือกเสียง → คัดลอก ID (เสียงที่ออกแบบเองด้วย Voice Design ก็ใช้ได้)");
+  const key = await askValue("API key", e.key, { secret: true });
+  const voiceId = await askValue("Voice ID", e.voiceId);
+  const model = await pickChoice("รุ่นโมเดล (ต้องเป็นรุ่นที่รองรับภาษาไทย):", CHOICES.elevenlabsModels, e.model);
+  saveEnvVars({ ELEVENLABS_API_KEY: key, ELEVENLABS_VOICE_ID: voiceId, ELEVENLABS_MODEL: model });
+}
+
+async function configureCustom() {
+  const cur = apiSettings().customUrl;
+  line("  บริการเสียงอื่น — ต้องรับคำขอแบบเดียวกับบริการเสียงในเครื่อง:");
+  line("    POST <ที่อยู่>/synthesize  ส่ง { \"text\": \"...\", \"speed\": 1 }  ได้ไฟล์ WAV กลับ");
+  line("    GET  <ที่อยู่>/health      ตอบ { \"ok\": true } เมื่อพร้อม");
+  let url = await askValue("ที่อยู่ เช่น http://192.168.1.20:8020", cur);
+  if (url && !/^https?:\/\//i.test(url)) url = `http://${url}`;
+  saveEnvVars({ TTS_CUSTOM_URL: url.replace(/\/+$/, "") });
+}
+
+const CONFIGURE = { gemini: configureGemini, azure: configureAzure, elevenlabs: configureElevenLabs, custom: configureCustom };
+
+async function stepApiVoice() {
+  for (;;) {
+    const s = readSettings();
+    const api = apiSettings();
+    line();
+    line("  เสียงจาก API ภายนอก");
+    line("  ! ต้องต่อเน็ตตลอดเวลาใช้งาน ข้อความคำตอบของน้องบอทจะถูกส่งไปที่ผู้ให้บริการ และอาจมีค่าใช้จ่ายตามแพ็กเกจของผู้ให้บริการ");
+    line("    ถ้า API มีปัญหาตอนใช้งาน จอจะใช้เสียง Windows แทนเอง");
+    API_PROVIDERS.forEach((p, i) => {
+      const miss = missingSettings(p, api);
+      const state = miss.length ? "✗ ยังตั้งไม่ครบ" : `✓ ${describeVoice(p, api)}`;
+      line(`    ${i + 1}) ${PROVIDERS[p].label}   ${state}${s.ttsVoice === p ? "  ← ใช้อยู่" : ""}`);
+    });
+    line("    0) กลับ");
+    const c = await ask("  เลือก: ");
+    if (c === "0" || c === "") return;
+    const p = API_PROVIDERS[Number(c) - 1];
+    if (!p) {
+      line("  ✗ ไม่มีตัวเลือกนี้");
+      continue;
+    }
+    line();
+    await CONFIGURE[p]();
+    const miss = missingSettings(p, apiSettings());
+    if (miss.length) {
+      line(`  ✗ ยังขาด ${miss.join(", ")} — ยังไม่เปลี่ยนไปใช้แหล่งนี้`);
+      continue;
+    }
+    line();
+    const ok = await playApiSample(p);
+    let use = ok;
+    if (!ok) {
+      const a = await ask("  ทดลองไม่สำเร็จ ยังจะเลือกใช้แหล่งนี้ไหม (y/n) [Enter = n]: ");
+      use = /^y/i.test(a);
+    }
+    if (use) {
+      saveSettings({ ttsVoice: p });
+      line(`  ✓ ใช้เสียงจาก ${PROVIDERS[p].label} แล้ว (มีผลตอนเปิดระบบครั้งถัดไป)`);
+    } else line("  ยังใช้เสียงเดิมอยู่");
+  }
+}
+
 async function stepVoice() {
   for (;;) {
     const s = readSettings();
     line();
     line("  เสียงพูดของน้องบอท");
     line(`    ตอนนี้ใช้   : ${voiceLabel(s.ttsVoice)}`);
+    if (API_PROVIDERS.includes(s.ttsVoice)) {
+      const api = apiSettings();
+      const miss = missingSettings(s.ttsVoice, api);
+      line(`    รายละเอียด  : ${miss.length ? `✗ ยังขาด ${miss.join(", ")}` : describeVoice(s.ttsVoice, api)}`);
+    }
     line(`    เสียงต้นแบบ : ${hasCustomVoice() ? "เสียงที่ตั้งเอง" : "เสียงตัวอย่างที่มากับโปรแกรม"}`);
     line(`    ความเร็วพูด : ${s.ttsSpeed}`);
     line(`    ขั้นการสร้างเสียง : ${s.ttsNfe}`);
     line(`    ติดตั้งแล้ว  : ${voiceInstalled() ? `✓ (${voiceHome()})` : "✗ ยังไม่ได้ติดตั้ง"}`);
     line("    1) ใช้เสียงน้องบอท (โมเดลเสียงในเครื่องประมวลผล)");
     line("    2) ใช้เสียง Windows ในเครื่องแสดงผล");
-    line("    3) เปลี่ยนเสียงต้นแบบ");
+    line("    3) เปลี่ยนเสียงต้นแบบ (ของเสียงน้องบอทในเครื่อง)");
     line("    4) กลับไปใช้เสียงตัวอย่าง");
     line("    5) ปรับความเร็วพูด");
     line("    6) ลองฟัง");
     line("    7) ทดสอบความเร็ว / ปรับขั้นการสร้างเสียง");
+    line("    8) ใช้เสียงจาก API ภายนอก (Gemini / Azure / ElevenLabs / บริการอื่น)");
     line("    0) กลับ");
     const c = await ask("  เลือก: ");
     if (c === "1") {
@@ -835,9 +1031,90 @@ async function stepVoice() {
     } else if (c === "5") await stepSpeed();
     else if (c === "6") await listenSample();
     else if (c === "7") await speedTest();
+    else if (c === "8") await stepApiVoice();
     else if (c === "0" || c === "") return;
     else line("  ✗ ไม่มีตัวเลือกนี้");
   }
+}
+
+// =====================================================================
+// เกมตอบคำถาม (ค่าอยู่ใน data/settings.json ไฟล์เดียวกับที่แผงผู้ควบคุมแก้)
+// =====================================================================
+const settingsFile = () => path.join(dataDir(), "settings.json");
+
+function readJsonSettings() {
+  try {
+    return JSON.parse(fs.readFileSync(settingsFile(), "utf8"));
+  } catch {
+    return {};
+  }
+}
+
+function readQuizSettings(from = readJsonSettings()) {
+  const out = { ...QUIZ_DEFAULTS };
+  for (const k of Object.keys(QUIZ_DEFAULTS)) if (from[k] !== undefined) out[k] = from[k];
+  return out;
+}
+
+function quizSummary(q) {
+  return q.quizEnabled ? `เปิด · ${describeRules(q)}` : "ปิด";
+}
+
+async function askInt(label, def, min, max) {
+  for (;;) {
+    const a = await ask(`  ${label} [Enter = ${def}]: `);
+    if (!a) return def;
+    const n = Number(a);
+    if (Number.isInteger(n) && n >= min && n <= max) return n;
+    line(`  ✗ ต้องเป็นจำนวนเต็ม ${min}–${max}`);
+  }
+}
+
+/** ถามกติกาเกม คืนค่าที่จะบันทึก */
+async function askQuizRules(cur) {
+  line(`  เกมตอบคำถาม: ${quizSummary(cur)}`);
+  line("  (เริ่มเกมเมื่อมีคนพูดขอเล่น เช่น \"เล่นเกม\" — น้องบอทตั้งคำถามเองจากไฟล์ความรู้ใน data/knowledge)");
+  const en = await ask(`  เปิดให้เล่นเกมไหม (y/n) [Enter = ${cur.quizEnabled ? "y" : "n"}]: `);
+  const enabled = en ? /^y/i.test(en) : cur.quizEnabled;
+  if (!enabled) return { quizEnabled: false };
+  const r = quizRules(cur);
+  const total = await askInt(`ถามกี่ข้อต่อรอบ (1–${QUIZ_LIMITS.questionsMax})`, r.total, 1, QUIZ_LIMITS.questionsMax);
+  const need = await askInt(`ตอบถูกกี่ข้อจึงได้รางวัล (1–${total})`, Math.min(r.need, total), 1, total);
+  return { quizEnabled: true, quizQuestions: total, quizWinAt: need };
+}
+
+/** เมนูเกม (ตอนระบบยังไม่เปิด) — เขียนลง data/settings.json */
+async function stepQuiz() {
+  const patch = await askQuizRules(readQuizSettings());
+  const all = { ...readJsonSettings(), ...patch };
+  fs.mkdirSync(dataDir(), { recursive: true });
+  fs.writeFileSync(settingsFile(), JSON.stringify(all, null, 2), "utf8");
+  line(`  ✓ บันทึกแล้ว — เกมตอบคำถาม: ${quizSummary(readQuizSettings(all))}`);
+}
+
+/** ปรับกติกาเกมระหว่างระบบทำงาน — ส่งให้เซิร์ฟเวอร์ที่เปิดอยู่ มีผลทันที (เกมรอบใหม่) */
+async function adjustQuizLive(s) {
+  const base = `http://127.0.0.1:${s.port}/api/settings`;
+  const headers = { "X-Operator-Pin": s.pin, "Content-Type": "application/json" };
+  let cur;
+  try {
+    const r = await fetch(base, { headers, signal: AbortSignal.timeout(3000) });
+    if (!r.ok) throw new Error(`รหัส ${r.status}`);
+    cur = readQuizSettings(await r.json());
+  } catch (e) {
+    line(`  ✗ ติดต่อระบบที่เปิดอยู่ไม่ได้ (${e.message})`);
+    return;
+  }
+  line();
+  const patch = await askQuizRules(cur);
+  try {
+    const r = await fetch(base, { method: "PUT", headers, body: JSON.stringify(patch), signal: AbortSignal.timeout(3000) });
+    if (!r.ok) throw new Error(`รหัส ${r.status}`);
+    line(`  ✓ ใช้กติกาใหม่แล้ว (เริ่มใช้ตั้งแต่เกมรอบถัดไป) — ${quizSummary(readQuizSettings(await r.json()))}`);
+  } catch (e) {
+    line(`  ✗ บันทึกไม่สำเร็จ (${e.message})`);
+  }
+  line();
 }
 
 // =====================================================================
@@ -878,7 +1155,14 @@ function banner(lines) {
 }
 
 function voiceLabel(key) {
-  return key === "browser" ? "เสียง Windows ในเครื่องแสดงผล" : "เสียงน้องบอท (โมเดลในเครื่อง)";
+  return PROVIDERS[providerKey(key)].label;
+}
+
+/** ข้อความเตือนต่อท้ายบรรทัดเสียงพูดในหน้าสรุป */
+function voiceWarning(key) {
+  if (key === "local") return voiceInstalled() ? "" : "  ✗ ยังไม่ได้ติดตั้ง (เมนู 6)";
+  if (API_PROVIDERS.includes(key) && missingSettings(key, apiSettings()).length) return "  ✗ ยังตั้งไม่ครบ (เมนู 5 → 8)";
+  return "";
 }
 
 async function showSummary() {
@@ -893,7 +1177,8 @@ async function showSummary() {
   line(`    โมเดลค้นข้อมูล : ${s.embedModel || "(ไม่ใช้ — ค้นด้วยคำ)"}`);
   line(`    รหัสผู้ควบคุม  : ${s.pin === DEFAULT_PIN ? "✗ ยังเป็นค่าตัวอย่าง 1234 (ควรเปลี่ยน — เมนู 3)" : "ตั้งแล้ว"}`);
   line(`    พอร์ต          : ${s.port}`);
-  line(`    เสียงพูด       : ${voiceLabel(s.ttsVoice)}${s.ttsVoice !== "browser" && !voiceInstalled() ? "  ✗ ยังไม่ได้ติดตั้ง (เมนู 6)" : ""}`);
+  line(`    เสียงพูด       : ${voiceLabel(s.ttsVoice)}${voiceWarning(s.ttsVoice)}`);
+  line(`    เกมตอบคำถาม    : ${quizSummary(readQuizSettings())}`);
   line();
   line("  [Enter] เปิดระบบ");
   line("    1) เปลี่ยนที่อยู่ LM Studio");
@@ -902,6 +1187,7 @@ async function showSummary() {
   line("    4) เปลี่ยนพอร์ต");
   line("    5) เสียงพูด");
   line("    6) ติดตั้งใหม่ / ซ่อมการติดตั้ง");
+  line("    7) เกมตอบคำถาม (จำนวนข้อ / ตอบถูกกี่ข้อได้รางวัล)");
   line("    0) ออก");
 }
 
@@ -929,6 +1215,7 @@ async function runServer() {
   ]);
   line("  ถ้า Windows เด้งถามเรื่อง Firewall ให้ติ๊กทั้ง Private และ Public แล้วกด Allow");
   line("  พิมพ์ m แล้วกด Enter (หรือกด Ctrl+C) = หยุดระบบ กลับไปหน้าตั้งค่า");
+  line(`  พิมพ์ g แล้วกด Enter = ปรับกติกาเกมตอบคำถาม (ตอนนี้: ${quizSummary(readQuizSettings())}) มีผลทันทีไม่ต้องปิดระบบ`);
   line("  ปิดหน้าต่างนี้ = ปิดระบบ");
   line();
 
@@ -943,6 +1230,13 @@ async function runServer() {
       voiceMode = "browser";
       line("  ! ยังไม่ได้ติดตั้งเสียงน้องบอท — รอบนี้ใช้เสียง Windows (ติดตั้งได้ที่เมนู 5)");
     }
+    line();
+  } else if (API_PROVIDERS.includes(voiceMode)) {
+    const miss = missingSettings(voiceMode, apiSettings());
+    if (miss.length) {
+      line(`  ! ${voiceLabel(voiceMode)} ยังขาด ${miss.join(", ")} — รอบนี้ใช้เสียง Windows (ตั้งได้ที่เมนู 5 → 8)`);
+      voiceMode = "browser";
+    } else line(`  ใช้เสียงจาก ${voiceLabel(voiceMode)} — ถ้า API มีปัญหา จอจะใช้เสียง Windows แทนเอง`);
     line();
   }
 
@@ -974,8 +1268,15 @@ async function runServer() {
       child.kill();
       if (voiceChild) voiceChild.kill();
     };
+    let adjusting = false; // กำลังถามกติกาเกมอยู่ — บรรทัดที่พิมพ์เป็นคำตอบ ไม่ใช่คำสั่ง
     const onLine = (l) => {
-      if (l.trim().toLowerCase() === "m") stop();
+      if (adjusting) return;
+      const cmd = l.trim().toLowerCase();
+      if (cmd === "m") stop();
+      else if (cmd === "g") {
+        adjusting = true;
+        adjustQuizLive(s).finally(() => (adjusting = false));
+      }
     };
     rl.on("line", onLine);
     rl.on("SIGINT", stop);
@@ -1037,6 +1338,7 @@ async function main() {
     else if (c === "3") await stepPin({ allowSkip: true });
     else if (c === "4") await stepPort();
     else if (c === "5") await stepVoice();
+    else if (c === "7") await stepQuiz();
     else if (c === "6") {
       if (await installAll({ repair: true })) saveSettings({ ttsVoice: "local" });
     } else if (c === "0" || c === "q") break;

@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import config from "../config.js";
+import { QUIZ_DEFAULTS, QUIZ_LIMITS } from "../quiz-rules.js";
 
 export const EMOTIONS = ["neutral", "happy", "surprised", "sad"];
 export const LISTEN_GATES = ["wakeword", "presence", "presence+wakeword", "always"];
@@ -30,6 +31,8 @@ export const DEFAULT_SETTINGS = {
   pitch: 1,
   greeting: "สวัสดีครับ มีอะไรให้น้องบอทช่วยไหมครับ",
   greetingEmotion: "happy",
+  // เกมตอบคำถามชิงรางวัล (ดู quiz.js)
+  ...QUIZ_DEFAULTS,
 };
 
 const FIELD_SPECS = {
@@ -55,6 +58,12 @@ const FIELD_SPECS = {
   pitch: { type: "number", min: 0, max: 2 },
   greeting: { type: "string", maxLen: 300 },
   greetingEmotion: { type: "enum", values: EMOTIONS },
+  quizEnabled: { type: "boolean" },
+  quizQuestions: { type: "integer", min: 1, max: QUIZ_LIMITS.questionsMax },
+  quizWinAt: { type: "integer", min: 1, max: QUIZ_LIMITS.questionsMax },
+  quizAnswerSec: { type: "number", min: QUIZ_LIMITS.answerSecMin, max: QUIZ_LIMITS.answerSecMax },
+  quizStartWords: { type: "stringArray", min: 1, max: 30 },
+  quizWinMessage: { type: "string", maxLen: 300 },
 };
 
 function validateField(key, value) {

@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { settingsFromEnv } from "./tts-providers.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..", "..");
@@ -38,7 +39,10 @@ export const config = {
   // ปิดโหมด "คิดก่อนตอบ" ของโมเดลแนว reasoning (เช่น Qwen3.5) ตั้งเป็นค่าว่างถ้าไม่ต้องการส่งค่านี้
   llmReasoningEffort: process.env.LLM_REASONING_EFFORT ?? "none",
   // เสียงพูด: "local" = บริการเสียงในเครื่อง (tts-service), "browser" = เสียง Windows ในเครื่องแสดงผล
+  // หรือ API ภายนอก "gemini" / "azure" / "elevenlabs" / "custom" (ดู tts-providers.js)
   ttsVoice: process.env.TTS_VOICE || "local",
+  // ค่าของ API เสียงภายนอก (คีย์ รุ่น เสียง) — อ่านจาก .env
+  ttsApi: settingsFromEnv((k) => process.env[k]),
   ttsUrl: (process.env.TTS_URL || "http://127.0.0.1:8020").replace(/\/+$/, ""),
   ttsSpeed: Math.min(1.5, Math.max(0.5, Number(process.env.TTS_SPEED) || 1)),
   // ขั้นการสร้างเสียงของบริการเสียง (ใช้แยกไฟล์เสียงที่เก็บไว้ เมื่อเปลี่ยนค่าจะได้สร้างใหม่)

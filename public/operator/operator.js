@@ -148,6 +148,12 @@ function handleWsMessage(msg) {
     case "raw_heard":
       addRawHeard(msg);
       break;
+    case "quiz":
+      updateQuizStatus(msg);
+      break;
+    case "quiz_win":
+      showQuizWinner(msg);
+      break;
     default:
       break;
   }
@@ -236,7 +242,73 @@ const KIND_LABEL = {
   say: "ตอบ",
   error: "ผิดพลาด",
   memory_reset: "ล้างความจำ",
+  quiz_win: "ผู้ชนะเกม",
 };
+
+// ---------- เกมตอบคำถาม ----------
+
+const quizStatusEl = document.getElementById("quiz-status");
+const quizAlert = document.getElementById("quiz-alert");
+const quizAlertText = document.getElementById("quiz-alert-text");
+const quizWinnersEl = document.getElementById("quiz-winners");
+const quizGames = {}; // displayId -> ข้อความสถานะ
+let quizWinners = 0;
+
+const QUIZ_OUTCOME = {
+  start: "เริ่มเกม",
+  correct: "ตอบถูก",
+  wrong: "ตอบผิด",
+  chat: "คุยเรื่องอื่น",
+  repeat: "ขอฟังคำถามซ้ำ",
+  quit: "เลิกเล่น",
+  win: "ชนะ",
+  lose: "ไม่ได้รางวัล",
+  left: "ผู้เล่นเดินออกไป",
+  stopped: "ผู้ควบคุมจบเกม",
+  unavailable: "ตั้งคำถามไม่ได้",
+  error: "ตั้งคำถามข้อต่อไปไม่ได้",
+};
+
+function updateQuizStatus(msg) {
+  const s = msg.status;
+  quizGames[msg.displayId] = s
+    ? `[${msg.displayId}] กำลังเล่น ข้อ ${Math.min(s.asked + 1, s.total)} จาก ${s.total} · ถูก ${s.correct} (ต้องถูก ${s.need}) · ล่าสุด: ${QUIZ_OUTCOME[msg.outcome] || msg.outcome}`
+    : null;
+  const lines = Object.values(quizGames).filter(Boolean);
+  quizStatusEl.textContent = lines.length ? lines.join("\n") : `ยังไม่มีใครเล่น (ล่าสุด: ${QUIZ_OUTCOME[msg.outcome] || msg.outcome})`;
+}
+
+function beep() {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    [0, 0.25].forEach((t) => {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.frequency.value = 880;
+      g.gain.value = 0.2;
+      o.connect(g).connect(ctx.destination);
+      o.start(ctx.currentTime + t);
+      o.stop(ctx.currentTime + t + 0.15);
+    });
+  } catch {
+    /* เบราว์เซอร์ไม่ให้เล่นเสียง — ยังเห็นแถบแจ้งเตือน */
+  }
+}
+
+function showQuizWinner(msg) {
+  quizWinners += 1;
+  quizWinnersEl.textContent = `ผู้ชนะวันนี้: ${quizWinners} คน`;
+  const time = new Date(msg.at || Date.now()).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" });
+  quizAlertText.textContent = `มีผู้ชนะที่จอ ${msg.displayId} (ตอบถูก ${msg.correct} จาก ${msg.total} ข้อ เวลา ${time}) — นำรางวัลไปให้ได้เลย`;
+  quizAlert.hidden = false;
+  beep();
+}
+
+document.getElementById("quiz-alert-done").addEventListener("click", () => {
+  quizAlert.hidden = true;
+});
+
+document.getElementById("quiz-stop-btn").addEventListener("click", () => sendWs({ type: "quiz_stop" }));
 
 function addTranscriptEvent(evt) {
   if (evt.kind === "memory_reset") {
@@ -354,6 +426,7 @@ function fillSettingsForm() {
   });
   wakeWords = Array.isArray(settings.wakeWords) ? [...settings.wakeWords] : [];
   renderWakeWords();
+  document.getElementById("quiz-start-words").value = (settings.quizStartWords || []).join(", ");
   renderVoiceOptions();
 }
 
@@ -427,7 +500,19 @@ settingsForm.addEventListener("submit", async (e) => {
     }
   }
   payload.presenceGreet = settingsForm.elements.namedItem("presenceGreet").checked;
+  payload.quizEnabled = settingsForm.elements.namedItem("quizEnabled").checked;
   if (wakeWords.length) payload.wakeWords = wakeWords;
+  const startWords = document
+    .getElementById("quiz-start-words")
+    .value.split(/[,，]/)
+    .map((w) => w.trim())
+    .filter(Boolean);
+  if (startWords.length) payload.quizStartWords = startWords;
+  if (payload.quizWinAt > payload.quizQuestions) {
+    settingsError.textContent = "จำนวนข้อที่ต้องตอบถูก ต้องไม่มากกว่าจำนวนข้อที่ถาม";
+    settingsError.hidden = false;
+    return;
+  }
 
   try {
     const updated = await apiJson("/api/settings", {

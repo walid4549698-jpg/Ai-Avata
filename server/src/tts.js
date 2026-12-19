@@ -1,4 +1,5 @@
 // เสียงพูดของน้องบอท — สร้างในเครื่องประมวลผลด้วยบริการเสียง F5-TTS-THAI (โฟลเดอร์ tts-service/)
+//   หรือ API เสียงภายนอก (Gemini / Azure / ElevenLabs / บริการอื่น) ตาม TTS_VOICE — ดู tts-providers.js
 // - ws-hub แนบลิงก์เสียง (/tts/<key>.wav) ทีละท่อนไปกับข้อความ say → จอขอไฟล์เสียงจากลิงก์นั้น
 // - สร้างเสียงตอนจอขอ แล้วเก็บแคชไว้ใช้ซ้ำ + สร้างประโยคที่ใช้บ่อยไว้ล่วงหน้าตอนเปิดระบบ
 // - ถ้าบริการเสียงยังไม่พร้อม/ล่ม ตอบ error → จอถอยไปใช้เสียง Windows ในเครื่องแสดงผลเอง
@@ -6,25 +7,39 @@ import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 import config from "./config.js";
+import {
+  PROVIDERS,
+  DEFAULT_PROVIDER,
+  providerKey,
+  missingSettings,
+  cacheIdentity,
+  synthesizeWith,
+  providerHealth,
+} from "./tts-providers.js";
 
 /** เสียงที่เลือกได้ (คีย์นี้เก็บใน .env เป็น TTS_VOICE) */
-export const VOICE_PRESETS = {
-  local: { server: true, label: "เสียงน้องบอท (โมเดลเสียงในเครื่องประมวลผล)" },
-  browser: { server: false, label: "เสียง Windows ในเครื่องแสดงผล (เสียงหุ่นยนต์กว่า)" },
-};
-export const DEFAULT_PRESET = "local";
+export const VOICE_PRESETS = PROVIDERS;
+export const DEFAULT_PRESET = DEFAULT_PROVIDER;
+const CLOUD_TIMEOUT_MS = 60000;
 
 const SYNTH_TIMEOUT_MS = 180000; // การ์ดจอเล็ก/ซีพียูช้ามาก — ปล่อยให้สร้างเสร็จแล้วเก็บแคชไว้ (จอใช้เสียง Windows ไปก่อนแล้ว)
 const MAX_PENDING = 500;
 const MAX_CACHE_FILES = 1000;
 
 export function presetKey(key = config.ttsVoice) {
-  return Object.prototype.hasOwnProperty.call(VOICE_PRESETS, key) ? key : DEFAULT_PRESET;
+  return providerKey(key);
 }
 
-/** true = ให้เครื่องประมวลผลสร้างเสียง, false = ให้จอใช้เสียง Windows ของตัวเอง */
+/** ค่าตั้งของแหล่งเสียงที่ใช้ตอนนี้ */
+function voiceSettings() {
+  return { ...config.ttsApi, speed: config.ttsSpeed, url: config.ttsUrl };
+}
+
+/** true = ให้เครื่องประมวลผลสร้างเสียง, false = ให้จอใช้เสียง Windows ของตัวเอง
+ *  (เลือก API ไว้แต่ยังไม่ได้ใส่คีย์ = ให้จอใช้เสียง Windows ไปเลย ไม่ต้องรอให้ล้มก่อน) */
 export function serverVoiceEnabled() {
-  return VOICE_PRESETS[presetKey()].server;
+  const p = presetKey();
+  return VOICE_PRESETS[p].server && missingSettings(p, voiceSettings()).length === 0;
 }
 
 function cacheDir() {
@@ -55,7 +70,12 @@ export function voiceId() {
 export function keyFor(text, preset = presetKey()) {
   return crypto
     .createHash("sha256")
-    .update(`${preset}|${voiceId()}|${config.ttsSpeed}|${config.ttsNfe}|${text}`, "utf8")
+    .update(
+      preset === "local"
+        ? `${preset}|${voiceId()}|${config.ttsSpeed}|${config.ttsNfe}|${text}`
+        : `${preset}|${cacheIdentity(preset, voiceSettings())}|${config.ttsSpeed}|${text}`,
+      "utf8"
+    )
     .digest("hex")
     .slice(0, 32);
 }
@@ -112,27 +132,22 @@ export function audioUrlFor(text) {
 
 // ---------- คุยกับบริการเสียงในเครื่อง ----------
 export async function serviceHealth(timeoutMs = 2000) {
-  try {
-    const res = await fetch(`${config.ttsUrl}/health`, { signal: AbortSignal.timeout(timeoutMs) });
-    if (!res.ok) return { reachable: true, ok: false };
-    return { reachable: true, ...(await res.json()) };
-  } catch {
-    return { reachable: false, ok: false };
-  }
+  return providerHealth(presetKey(), voiceSettings(), timeoutMs);
 }
 
-/** สร้างเสียงหนึ่งท่อน คืน Buffer (WAV) */
+/** สร้างเสียงหนึ่งท่อน คืน Buffer (WAV) — จากบริการเสียงในเครื่อง หรือ API ที่เลือกไว้ */
 export async function synthesize(text) {
-  const res = await fetch(`${config.ttsUrl}/synthesize`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text, speed: config.ttsSpeed }),
-    signal: AbortSignal.timeout(SYNTH_TIMEOUT_MS),
-  });
-  if (!res.ok) throw new Error(`tts service ${res.status}`);
-  const buf = Buffer.from(await res.arrayBuffer());
-  if (buf.length < 100) throw new Error("tts empty");
-  return buf;
+  const p = presetKey();
+  const timeoutMs = VOICE_PRESETS[p].cloud ? CLOUD_TIMEOUT_MS : SYNTH_TIMEOUT_MS;
+  return synthesizeWith(p, text, voiceSettings(), { timeoutMs });
+}
+
+// แจ้งในหน้าต่างเปิดระบบเมื่อสร้างเสียงไม่สำเร็จ (ไม่เกินนาทีละครั้ง ไม่ให้รก)
+let lastWarnAt = 0;
+function warnSynthFailed(err) {
+  if (Date.now() - lastWarnAt < 60000) return;
+  lastWarnAt = Date.now();
+  console.warn(`  [เสียง] สร้างเสียงจาก ${VOICE_PRESETS[presetKey()].label} ไม่สำเร็จ: ${err?.message || err} — จอใช้เสียง Windows แทน`);
 }
 
 function cachePath(key) {
@@ -191,7 +206,8 @@ export async function warmUp(texts, { waitMs = 10 * 60 * 1000, pollMs = 3000 } =
     try {
       saveCache(key, await synthesize(chunk));
       made++;
-    } catch {
+    } catch (err) {
+      warnSynthFailed(err);
       break;
     }
   }
@@ -222,7 +238,7 @@ export async function handleRequest(req, res) {
     inflight.set(key, job);
     job
       .then((buf) => saveCache(key, buf))
-      .catch(() => {})
+      .catch(warnSynthFailed)
       .finally(() => inflight.delete(key));
   }
   try {

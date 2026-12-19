@@ -5,6 +5,7 @@ import * as gate from "./gate.js";
 import * as presenceMod from "./presence.js";
 import * as memory from "./memory.js";
 import * as brain from "./brain.js";
+import * as quiz from "./quiz.js";
 import { readScript } from "./store/scripts.js";
 import { saveSettings, validatePartialSettings, EMOTIONS } from "./store/settings.js";
 import { logEvent } from "./logger.js";
@@ -156,6 +157,11 @@ export function createHub({ getSettings, setSettings }) {
     abortControllers.set(doc.displayId, controller);
 
     try {
+      // เกมตอบคำถาม: กำลังเล่นอยู่ หรือผู้เล่นขอเริ่มเกม
+      if (quiz.isActive(doc.displayId) || quiz.isStartRequest(text, s)) {
+        await handleQuiz(doc, id, text, s);
+        return;
+      }
       const resolved = await memory.resolveQuestion(doc.displayId, text, s);
       if (controller.aborted) return;
       if (resolved.rewritten) {
@@ -196,6 +202,42 @@ export function createHub({ getSettings, setSettings }) {
         }
       }
     }
+  }
+
+  function broadcastQuiz(displayId, outcome) {
+    broadcastOperators("quiz", { displayId, outcome, status: quiz.status(displayId), at: Date.now() });
+  }
+
+  /** ผู้เล่นชนะ: แจ้งแผงผู้ควบคุม และหน้าต่างเปิดระบบ (มีเสียงเตือน) ให้คนนำรางวัลไปให้ */
+  function announceWinner(doc, result) {
+    const text = `ผู้เล่นตอบถูก ${result.correct} จาก ${result.total} ข้อ — นำรางวัลไปให้ที่จอนี้`;
+    broadcastOperators("event", { displayId: doc.displayId, kind: "quiz_win", text, at: Date.now() });
+    broadcastOperators("quiz_win", { displayId: doc.displayId, correct: result.correct, total: result.total, at: Date.now() });
+    console.log(`\x07\n  [เกม] *** มีผู้ชนะที่จอ ${doc.displayId} (ตอบถูก ${result.correct} จาก ${result.total} ข้อ) — นำรางวัลไปให้ได้เลย ***\n`);
+  }
+
+  /**
+   * หนึ่งตาของเกมตอบคำถาม (เริ่มเกม หรือรับคำตอบ)
+   * ไม่ยกเลิกกลางคันแม้มีข้อความใหม่เข้ามา — ไม่อย่างนั้นเกมจะเดินไปข้อถัดไปโดยที่ผู้เล่นไม่ได้ยินคำถาม
+   */
+  async function handleQuiz(doc, id, text, s) {
+    const answerChat = async (t) => (await brain.answerQuestion({ text: t, settings: s })).reply;
+    const result = quiz.isActive(doc.displayId)
+      ? await quiz.handle(doc.displayId, text, s, { answerChat })
+      : await quiz.start(doc.displayId, s);
+    if (!result) return;
+    send(doc.ws, "say", { id, reply: result.reply, emotion: result.emotion, source: "quiz", audio: audioFor(result.reply) });
+    broadcastOperators("event", {
+      displayId: doc.displayId,
+      kind: "say",
+      text: result.reply,
+      emotion: result.emotion,
+      source: `quiz:${result.outcome}`,
+      at: Date.now(),
+    });
+    broadcastQuiz(doc.displayId, result.outcome);
+    logEvent({ displayId: doc.displayId, kind: "quiz", text, reply: result.reply, source: `quiz:${result.outcome}`, nameSource: text });
+    if (result.outcome === "win") announceWinner(doc, result);
   }
 
   function handleUserText(doc, data) {
@@ -255,6 +297,7 @@ export function createHub({ getSettings, setSettings }) {
       } else {
         gate.closeEar(doc.gateState);
         memory.reset(doc.displayId);
+        if (quiz.end(doc.displayId)) broadcastQuiz(doc.displayId, "left"); // ผู้เล่นเดินออกไป = จบเกม
         broadcastOperators("event", { displayId: doc.displayId, kind: "memory_reset", at: Date.now() });
       }
       broadcastDisplays();
@@ -321,6 +364,11 @@ export function createHub({ getSettings, setSettings }) {
         broadcastSettingsChanged();
         break;
       }
+      case "quiz_stop":
+        for (const doc of targetDisplays(data.displayId)) {
+          if (quiz.end(doc.displayId)) broadcastQuiz(doc.displayId, "stopped");
+        }
+        break;
       case "wake_training": {
         wakeTraining.enabled = !!data.enabled;
         if (wakeTraining.timer) clearTimeout(wakeTraining.timer);
@@ -402,7 +450,9 @@ export function createHub({ getSettings, setSettings }) {
               break;
             case "speech_done":
               memory.noteSpeechDone(doc.displayId);
-              gate.openWakeWindow(doc.gateState, settings());
+              // ระหว่างเกม เปิดหูรอคำตอบนานขึ้น ผู้เล่นตอบได้เลยโดยไม่ต้องเรียกชื่อน้องบอทก่อน
+              if (quiz.isAwaitingAnswer(doc.displayId)) gate.openEar(doc.gateState, (settings().quizAnswerSec ?? 20) * 1000);
+              else gate.openWakeWindow(doc.gateState, settings());
               send(doc.ws, "attention", attentionPayload(doc.gateState));
               broadcastDisplays();
               break;

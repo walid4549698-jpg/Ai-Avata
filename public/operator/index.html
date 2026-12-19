@@ -36,6 +36,19 @@
     </nav>
 
     <section id="tab-monitor" class="tab-panel active">
+      <div class="panel quiz-panel">
+        <h2>เกมตอบคำถาม</h2>
+        <div id="quiz-alert" class="quiz-alert" role="alert" hidden>
+          <strong id="quiz-alert-text"></strong>
+          <button type="button" id="quiz-alert-done">มอบรางวัลแล้ว</button>
+        </div>
+        <p id="quiz-status" class="quiz-status">ยังไม่มีใครเล่น</p>
+        <div class="row">
+          <span id="quiz-winners">ผู้ชนะวันนี้: 0 คน</span>
+          <button type="button" id="quiz-stop-btn">จบเกมที่กำลังเล่น</button>
+        </div>
+      </div>
+
       <div class="panel">
         <h2>เครื่องแสดง</h2>
         <table class="data-table" id="displays-table">
@@ -155,6 +168,26 @@
           </label>
           <label>idleHint
             <input type="text" name="idleHint">
+          </label>
+        </fieldset>
+
+        <fieldset>
+          <legend>เกมตอบคำถาม (น้องบอทตั้งคำถามจากไฟล์ความรู้)</legend>
+          <label><input type="checkbox" name="quizEnabled"> เปิดให้เล่นเกม (พูดคำขอเล่น เช่น "เล่นเกม" แล้วเริ่มถาม)</label>
+          <label>ถามกี่ข้อต่อรอบ (quizQuestions)
+            <input type="number" step="1" min="1" max="10" name="quizQuestions">
+          </label>
+          <label>ตอบถูกกี่ข้อจึงได้รางวัล (quizWinAt)
+            <input type="number" step="1" min="1" max="10" name="quizWinAt">
+          </label>
+          <label>รอคำตอบกี่วินาทีหลังถามจบ (quizAnswerSec)
+            <input type="number" step="1" min="5" max="120" name="quizAnswerSec">
+          </label>
+          <label>คำที่ใช้ขอเริ่มเกม (คั่นด้วยจุลภาค)
+            <input type="text" id="quiz-start-words">
+          </label>
+          <label>ข้อความเมื่อชนะ ({correct} = จำนวนข้อที่ถูก, {total} = จำนวนข้อที่ถาม)
+            <input type="text" name="quizWinMessage">
           </label>
         </fieldset>
 

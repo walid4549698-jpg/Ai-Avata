@@ -137,6 +137,43 @@ export async function askLLM({ systemPrompt, userText, temperature = 0.6 }) {
   return { ok: true, reply, emotion };
 }
 
+/**
+ * ถาม LM Studio แล้วขอคำตอบเป็น JSON ตามโครงที่กำหนด (ใช้กับงานอื่นนอกจากตอบคำถาม เช่น ตั้งคำถามเกม/ตรวจคำตอบ)
+ * @returns {Promise<{ok:true, data:object}|{ok:false, errorKey:string}>}
+ */
+export async function askJSON({ systemPrompt, userText, name, schema, temperature = 0.3, maxTokens = 400, timeoutMs = config.llmTimeoutMs }) {
+  const body = {
+    model: config.llmChatModel || undefined,
+    messages: [
+      { role: "system", content: systemPrompt },
+      { role: "user", content: userText },
+    ],
+    response_format: { type: "json_schema", json_schema: { name, strict: true, schema } },
+    temperature,
+    max_tokens: maxTokens,
+    stream: false,
+  };
+  withReasoning(body);
+  let res;
+  try {
+    res = await postJson(`${config.llmBaseUrl}/chat/completions`, body, timeoutMs);
+  } catch (err) {
+    return { ok: false, errorKey: err.name === "AbortError" ? "timeout" : "unreachable" };
+  }
+  if (res.status === 404 || res.status === 503) return { ok: false, errorKey: "no_model" };
+  if (!res.ok) return { ok: false, errorKey: "unreachable" };
+  try {
+    const json = await res.json();
+    let content = String(json?.choices?.[0]?.message?.content ?? "");
+    content = content.replace(/<think>[\s\S]*?<\/think>/gi, "");
+    const m = content.match(/\{[\s\S]*\}/);
+    const data = JSON.parse(m ? m[0] : content);
+    return data && typeof data === "object" ? { ok: true, data } : { ok: false, errorKey: "empty" };
+  } catch {
+    return { ok: false, errorKey: "empty" };
+  }
+}
+
 /** เรียกเขียนคำถามใหม่ (ข้อ 9.4) temperature 0, max_tokens 200, timeout 5s */
 export async function rewriteStandalone({ history, newText }) {
   const schema = {
@@ -212,4 +249,4 @@ export async function checkHealth() {
   return result;
 }
 
-export default { askLLM, rewriteStandalone, embedTexts, checkHealth, sanitizeReply, parseModelContent, withReasoning, ERROR_MESSAGES };
+export default { askLLM, askJSON, rewriteStandalone, embedTexts, checkHealth, sanitizeReply, parseModelContent, withReasoning, ERROR_MESSAGES };

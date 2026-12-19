@@ -131,3 +131,9 @@ body {
 
 button { border-radius: 6px; border: 1px solid #1a5fb4; background: #1a5fb4; color: #fff; padding: 0.4rem 0.9rem; }
 button:hover { background: #164d94; }
+
+/* เกมตอบคำถาม */
+.quiz-status { margin: 0.4rem 0; white-space: pre-line; }
+.quiz-alert { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; padding: 0.8rem 1rem; margin-bottom: 0.6rem; border-radius: 10px; background: #ffd23f; color: #1a1f27; font-size: 1.1rem; }
+.quiz-alert button { font-size: 1rem; }
+.transcript-item.kind-quiz_win { background: #ffd23f; font-weight: 600; }
