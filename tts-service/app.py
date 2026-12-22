@@ -2,6 +2,7 @@
 # เซิร์ฟเวอร์น้องบอท (Node) เรียก POST /synthesize แล้วได้ไฟล์ WAV กลับไป
 # เสียงต้นแบบ: data/voice/ref.<นามสกุล> + data/voice/ref.txt (ข้อความในคลิป)
 #              ถ้ายังไม่ได้ตั้ง ใช้ default-voice/ (เสียงตัวอย่างที่มากับโมเดล ดู default-voice/ที่มา.md)
+import hashlib
 import io
 import os
 import sys
@@ -241,20 +242,43 @@ def synthesize(req: SynthRequest):
     return Response(content=buf.getvalue(), media_type="audio/wav")
 
 
+# ลายนิ้วมือ (sha256) ของไฟล์โมเดลที่ทดสอบแล้ว — ใช้ยืนยันว่าทุกเครื่องได้โมเดลตัวเดียวกัน
+MODEL_SHA256 = {
+    "model_1000000.pt": "304db1ac0ff1d0a92f3cc14951ee053e52e25ae13abfdb5dc339cdb9b3bebc62",
+    "vocab.txt": "88200c1e2121226fb9b7a12f5d8bab399b856bb7538b1e6b39a220ee9475187c",
+    "config.yaml": "da9033922f969a47f0c160010226919e59f27761fd5066f3828d46de6650b0fc",
+    "pytorch_model.bin": "97ec976ad1fd67a33ab2682d29c0ac7df85234fae875aefcc5fb215681a91b2a",
+}
+
+
+def same_as_tested(path, name) -> bool:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for block in iter(lambda: fh.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest() == MODEL_SHA256[name]
+
+
 def download_models() -> None:
     """ดาวน์โหลดไฟล์โมเดลไว้ล่วงหน้า (ตอนติดตั้ง) — ที่เดียวกับที่ load_model ใช้ ตอนเปิดระบบจะได้ไม่ต้องรอดาวน์โหลด"""
     from cached_path import cached_path
     from huggingface_hub import hf_hub_download
 
     cache = os.path.join(HF_HOME, "hub") if HF_HOME else None
+    got = {}
     for name in ("model_1000000.pt", "vocab.txt"):
         log(f"ดาวน์โหลด {name} ...")
-        cached_path(f"hf://VIZINTZOR/F5-TTS-THAI/{name}", cache_dir=cache)
+        got[name] = cached_path(f"hf://VIZINTZOR/F5-TTS-THAI/{name}", cache_dir=cache)
     # ตัวแปลงเสียง (vocoder) — โมเดลโหลดจากที่เก็บเริ่มต้นของ HF_HOME
     for name in ("config.yaml", "pytorch_model.bin"):
         log(f"ดาวน์โหลดตัวแปลงเสียง {name} ...")
-        hf_hub_download(repo_id="charactr/vocos-mel-24khz", filename=name)
-    log("ดาวน์โหลดโมเดลเสียงครบแล้ว")
+        got[name] = hf_hub_download(repo_id="charactr/vocos-mel-24khz", filename=name)
+    log("ดาวน์โหลดโมเดลเสียงครบแล้ว กำลังตรวจไฟล์...")
+    changed = [name for name, path in got.items() if not same_as_tested(path, name)]
+    if changed:
+        log(f"! ไฟล์ {', '.join(changed)} ไม่ตรงกับตัวที่ทดสอบไว้ (ต้นทางอาจอัปเดต) — เสียงอาจต่างจากเครื่องอื่น")
+    else:
+        log("ไฟล์โมเดลตรงกับตัวที่ทดสอบไว้ทุกไฟล์")
 
 
 if __name__ == "__main__":

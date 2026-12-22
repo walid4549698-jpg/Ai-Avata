@@ -1,4 +1,7 @@
 ﻿# เปิดระบบฝั่งเครื่องประมวลผล (เรียกจาก เปิดระบบ.bat) — เช็ก Node.js / ติดตั้งส่วนประกอบ แล้วรัน start-server.mjs
+# -InstallVoice (เรียกจาก ติดตั้งเสียง.bat) = ติดตั้งเฉพาะชุดเสียง
+param([switch]$InstallVoice)
+$bat = if ($InstallVoice) { 'ติดตั้งเสียง.bat' } else { 'เปิดระบบ.bat' }
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $Host.UI.RawUI.WindowTitle = 'น้องบอท - เครื่องประมวลผล'
 $root = Split-Path -Parent $PSScriptRoot
@@ -32,7 +35,7 @@ if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
   if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
     Exit-WithPause @(
       'ติดตั้ง Node.js ให้อัตโนมัติไม่สำเร็จ',
-      'ติดตั้งเองจาก https://nodejs.org (เลือกรุ่น LTS) แล้วเปิดไฟล์ เปิดระบบ.bat ใหม่'
+      "ติดตั้งเองจาก https://nodejs.org (เลือกรุ่น LTS) แล้วเปิดไฟล์ $bat ใหม่"
     )
   }
   Write-Host "  ✓ ติดตั้ง Node.js แล้ว ($(& node --version))"
@@ -49,11 +52,13 @@ if ($missing.Count -gt 0) {
   Pop-Location
   $still = @($pkg.dependencies.PSObject.Properties.Name | Where-Object { -not (Test-Path (Join-Path $root "server\node_modules\$_")) })
   if ($still.Count -gt 0) {
-    Exit-WithPause @('ติดตั้งส่วนประกอบไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วเปิดไฟล์ เปิดระบบ.bat ใหม่')
+    Exit-WithPause @("ติดตั้งส่วนประกอบไม่สำเร็จ ตรวจอินเทอร์เน็ตแล้วเปิดไฟล์ $bat ใหม่")
   }
 }
 
-& node (Join-Path $root 'tools\start-server.mjs')
+$nodeArgs = @((Join-Path $root 'tools\start-server.mjs'))
+if ($InstallVoice) { $nodeArgs += '--install-voice' }
+& node @nodeArgs
 $code = $LASTEXITCODE
 if ($code -ne 0) {
   Write-Host ''

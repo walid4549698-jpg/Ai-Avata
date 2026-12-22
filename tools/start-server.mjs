@@ -2,6 +2,7 @@
 // ครั้งแรก: พาตั้งค่าทีละขั้น (LM Studio → โมเดล → รหัสผู้ควบคุม) แล้วเปิดระบบ
 // ครั้งต่อไป: หน้าสรุปค่า + เมนู [Enter = เปิดระบบ]
 // ระหว่างระบบทำงาน: พิมพ์ m แล้ว Enter (หรือกด Ctrl+C) = หยุดระบบแล้วกลับเมนู
+// เรียกด้วย --install-voice (จาก ติดตั้งเสียง.bat) = ติดตั้งชุดเสียง ตั้งค่าเสียงมาตรฐาน แล้วลองเสียงให้ฟัง
 // ค่าทั้งหมดเก็บใน .env ให้อัตโนมัติ — ใช้แค่โมดูลในตัวของ Node ไม่ต้องติดตั้งอะไรเพิ่ม
 import fs from "node:fs";
 import os from "node:os";
@@ -29,6 +30,8 @@ const ENV_EXAMPLE = path.join(ROOT, ".env.example");
 const SERVER_DIR = path.join(ROOT, "server");
 const DEFAULT_LM = "http://localhost:1234/v1";
 const DEFAULT_PIN = "1234";
+const INSTALL_VOICE_MODE = process.argv.includes("--install-voice");
+const ENTRY_BAT = INSTALL_VOICE_MODE ? "ติดตั้งเสียง.bat" : "เปิดระบบ.bat"; // ไฟล์ที่ผู้ใช้เปิดอยู่ (ใช้ในข้อความแนะนำ)
 
 let rl = null;
 const line = (s = "") => console.log(s);
@@ -88,6 +91,7 @@ function readSettings() {
     ttsVoice: providerKey(getEnv(t, "TTS_VOICE")),
     ttsSpeed: Math.min(1.5, Math.max(0.5, Number(getEnv(t, "TTS_SPEED")) || 1)),
     ttsNfe: Math.min(64, Math.max(8, Number(getEnv(t, "TTS_NFE")) || 32)),
+    voiceSkip: getEnv(t, "TTS_SKIP_INSTALL") === "1", // ผู้ใช้เลือกแล้วว่าใช้เสียง Windows ไม่ต้องถามติดตั้งอีก
   };
 }
 
@@ -104,6 +108,7 @@ function saveSettings(patch) {
     ttsSpeed: "TTS_SPEED",
     ttsNfe: "TTS_NFE",
     ttsHome: "TTS_HOME",
+    voiceSkip: "TTS_SKIP_INSTALL",
   };
   for (const [k, v] of Object.entries(patch)) {
     if (!(k in map)) continue;
@@ -315,21 +320,24 @@ export function listDrives() {
   return out;
 }
 
+/** ไดรฟ์ที่มีชุดเสียงอยู่แล้ว (เช่น D:\nongbot) — ใช้ต่อได้ ไม่ต้องดาวน์โหลดใหม่ */
+const hasVoiceSet = (letter) => fs.existsSync(path.join(`${letter}:\\nongbot`, "tts-venv", "Scripts", "python.exe"));
+
 /** ให้เลือกไดรฟ์ที่จะติดตั้งเสียง — คืนโฟลเดอร์ (เช่น D:\nongbot) หรือ null */
 async function chooseVoiceHome() {
-  const drives = listDrives();
+  const drives = listDrives().map((d) => ({ ...d, existing: hasVoiceSet(d.letter) }));
   if (drives.length === 0) return path.join(os.homedir(), "nongbot");
-  const enough = drives.filter((d) => d.freeGb >= VOICE_NEED_GB);
+  const usable = (d) => d.existing || d.freeGb >= VOICE_NEED_GB;
+  const enough = drives.filter(usable);
   if (enough.length === 0) {
     line(`  ✗ ไม่มีไดรฟ์ไหนว่างพอ (ต้องการราว ${VOICE_NEED_GB} GB)`);
     drives.forEach((d) => line(`    ${d.letter}:  ว่าง ${d.freeGb.toFixed(1)} GB`));
     return null;
   }
-  const best = enough.reduce((a, b) => (b.freeGb > a.freeGb ? b : a));
+  const best = enough.find((d) => d.existing) || enough.reduce((a, b) => (b.freeGb > a.freeGb ? b : a));
+  const note = (d) => (d.existing ? "  ✓ มีชุดเสียงอยู่แล้ว (ใช้ต่อได้เลย)" : usable(d) ? "" : "  ✗ ไม่พอ");
   line(`  เลือกไดรฟ์ที่จะติดตั้งเสียง (ต้องการที่ว่างราว ${VOICE_NEED_GB} GB):`);
-  drives.forEach((d, i) =>
-    line(`    ${i + 1}) ${d.letter}:  ว่าง ${d.freeGb.toFixed(1)} GB${d.freeGb < VOICE_NEED_GB ? "  ✗ ไม่พอ" : ""}`)
-  );
+  drives.forEach((d, i) => line(`    ${i + 1}) ${d.letter}:  ว่าง ${d.freeGb.toFixed(1)} GB${note(d)}`));
   const def = drives.indexOf(best) + 1;
   for (;;) {
     const a = await ask(`  พิมพ์เลข แล้วกด Enter [${def}]: `);
@@ -339,7 +347,7 @@ async function chooseVoiceHome() {
       line("  ✗ ไม่มีเลขนี้ในรายการ");
       continue;
     }
-    if (d.freeGb < VOICE_NEED_GB) {
+    if (!usable(d)) {
       line(`  ✗ ไดรฟ์ ${d.letter}: ว่างไม่พอ เลือกไดรฟ์อื่น`);
       continue;
     }
@@ -355,7 +363,8 @@ const voiceDir = () => path.join(dataDir(), "voice");
 
 function requirementsStamp() {
   try {
-    return fs.readFileSync(REQUIREMENTS, "utf8").trim() + "|" + TORCH_PKGS.join(",");
+    // ตัดความต่างของการขึ้นบรรทัด (Git บน Windows แปลงให้) — ไม่อย่างนั้นจะดูเหมือนยังไม่ได้ติดตั้ง
+    return fs.readFileSync(REQUIREMENTS, "utf8").replace(/\r/g, "").trim() + "|" + TORCH_PKGS.join(",");
   } catch {
     return "";
   }
@@ -388,25 +397,23 @@ function capture(cmd, args) {
   });
 }
 
-/** หา Python 3.10–3.12 ในเครื่อง (PyTorch รุ่นที่ใช้ยังไม่รองรับ 3.13) */
+const PY_VERSION = "3.12"; // เลขรุ่นใน requirements.txt ล็อกไว้กับ Python รุ่นนี้
+const pythonVersion = (cmd, pre = []) => capture(cmd, [...pre, "-c", "import sys;print('%d.%d' % sys.version_info[:2])"]);
+
+/** หา Python 3.12 ในเครื่อง (มีรุ่นอื่นอยู่ด้วยก็ไม่เป็นไร ลงคู่กันได้) */
 async function findPython() {
   const local = process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local");
   const pf = process.env.ProgramFiles || "C:\\Program Files";
   const candidates = [
-    ["py", ["-3.12"]],
-    ["py", ["-3.11"]],
-    ["py", ["-3.10"]],
+    ["py", [`-${PY_VERSION}`]],
     ["python", []],
     // ที่ติดตั้งปกติ (เพิ่งลงด้วย winget ยังไม่อยู่ใน PATH ของหน้าต่างนี้)
-    ...["Python312", "Python311", "Python310"].flatMap((v) => [
-      [path.join(local, "Programs", "Python", v, "python.exe"), []],
-      [path.join(pf, v, "python.exe"), []],
-    ]),
+    [path.join(local, "Programs", "Python", "Python312", "python.exe"), []],
+    [path.join(pf, "Python312", "python.exe"), []],
   ];
   for (const [cmd, pre] of candidates) {
     if (path.isAbsolute(cmd) && !fs.existsSync(cmd)) continue;
-    const v = await capture(cmd, [...pre, "-c", "import sys;print('%d.%d' % sys.version_info[:2])"]);
-    if (["3.10", "3.11", "3.12"].includes(v)) return { cmd, pre, version: v };
+    if ((await pythonVersion(cmd, pre)) === PY_VERSION) return { cmd, pre, version: PY_VERSION };
   }
   return null;
 }
@@ -415,7 +422,7 @@ async function findPython() {
 async function ensurePython() {
   let py = await findPython();
   if (py) return py;
-  line("      ไม่พบ Python — กำลังติดตั้ง Python 3.12 ให้...");
+  line("      ไม่พบ Python 3.12 — กำลังติดตั้งให้...");
   const ok = await runCmd("winget", [
     "install", "-e", "--id", "Python.Python.3.12", "--scope", "user", "--silent",
     "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity",
@@ -424,7 +431,7 @@ async function ensurePython() {
   if (!py) {
     line(ok ? "      ✗ ติดตั้งแล้วแต่ยังหา Python ไม่เจอ" : "      ✗ ติดตั้ง Python ให้อัตโนมัติไม่สำเร็จ");
     line("        ติดตั้งเองจาก https://www.python.org/downloads/ (รุ่น 3.12, ติ๊ก Add python.exe to PATH)");
-    line("        แล้วเปิดไฟล์ เปิดระบบ.bat ใหม่");
+    line(`        แล้วเปิดไฟล์ ${ENTRY_BAT} ใหม่`);
   }
   return py;
 }
@@ -462,6 +469,10 @@ async function installVoiceProgram(py) {
   fs.mkdirSync(path.join(home, "tmp"), { recursive: true });
   // ไฟล์ชั่วคราวระหว่างติดตั้งไปไว้ไดรฟ์เดียวกับที่ติดตั้ง (ไม่ใช่ไดรฟ์ C:)
   const pipEnv = { env: { ...process.env, TMP: path.join(home, "tmp"), TEMP: path.join(home, "tmp") } };
+  if (fs.existsSync(venvDir()) && (await pythonVersion(venvPy())) !== PY_VERSION) {
+    line("      พื้นที่ติดตั้งเดิมใช้ไม่ได้หรือเป็น Python คนละรุ่น — สร้างใหม่...");
+    fs.rmSync(venvDir(), { recursive: true, force: true });
+  }
   if (!fs.existsSync(venvPy())) {
     line("      สร้างพื้นที่ติดตั้ง...");
     if (!(await runCmd(py.cmd, [...py.pre, "-m", "venv", venvDir()]))) {
@@ -494,6 +505,18 @@ async function downloadVoiceModel() {
   return ok;
 }
 
+const MIN_DRIVER = 570; // ไดรเวอร์ต่ำกว่านี้ใช้กับ PyTorch CUDA 12.8 ไม่ได้
+
+/** บอกให้รู้ก่อนดาวน์โหลด ถ้าการ์ดจอหรือไดรเวอร์จะทำให้เสียงช้า/ใช้ไม่ได้ (ไม่ห้ามติดตั้ง) */
+async function checkGpu() {
+  const out = await capture("nvidia-smi", ["--query-gpu=name,driver_version", "--format=csv,noheader"]);
+  const [name, driver] = (out.split(/\r?\n/)[0] || "").split(",").map((x) => x.trim());
+  if (!name) line("  ! ไม่พบการ์ดจอ NVIDIA — ติดตั้งได้ แต่สร้างเสียงช้ามาก จอจะใช้เสียง Windows แทนเกือบตลอด");
+  else if (Number.parseInt(driver, 10) < MIN_DRIVER)
+    line(`  ! การ์ดจอ ${name} ใช้ไดรเวอร์ ${driver} — ต้องอัปเดตเป็น ${MIN_DRIVER} ขึ้นไป (nvidia.com/drivers) ไม่อย่างนั้นเสียงจะใช้การ์ดจอไม่ได้`);
+  else line(`  ✓ การ์ดจอ ${name} (ไดรเวอร์ ${driver})`);
+}
+
 /** ทุกอย่างพร้อมแล้วหรือยัง (ไม่ต้องติดตั้งเพิ่ม) */
 export function allInstalled() {
   return voiceInstalled() && modelReady();
@@ -504,11 +527,12 @@ export function allInstalled() {
  * เน็ตหลุดกลางทาง: เปิดใหม่จะทำต่อจากขั้นที่ค้าง (ขั้นที่เสร็จแล้วข้าม)
  * คืน true เมื่อเสียงน้องบอทพร้อมใช้
  */
-async function installAll({ repair = false } = {}) {
+async function installAll({ repair = false, title = "" } = {}) {
   line();
-  banner([repair ? "น้องบอท — ติดตั้งใหม่ / ซ่อมการติดตั้ง" : "น้องบอท — ติดตั้งครั้งแรก"]);
+  banner([title || (repair ? "น้องบอท — ติดตั้งใหม่ / ซ่อมการติดตั้ง" : "น้องบอท — ติดตั้งครั้งแรก")]);
   line(`  ต้องต่อเน็ต ดาวน์โหลดรวมราว 5 GB ใช้เวลาตามความเร็วเน็ต — ระหว่างติดตั้งปล่อยไว้ได้เลย`);
   line();
+  await checkGpu();
   // ---- เลือกที่ติดตั้ง (ถามครั้งเดียว) ----
   const cur = voiceHome();
   let keep = !!cur && fs.existsSync(venvPy());
@@ -532,7 +556,7 @@ async function installAll({ repair = false } = {}) {
   const step = (n, label) => line(`  [${n}/5] ${label}`);
   const fail = () => {
     line();
-    line("  ✗ ติดตั้งไม่ครบ — ตรวจอินเทอร์เน็ต แล้วเปิดไฟล์ เปิดระบบ.bat ใหม่ จะทำต่อจากขั้นที่ค้าง");
+    line("  ✗ ติดตั้งไม่ครบ — ตรวจอินเทอร์เน็ต แล้วเปิดไฟล์ " + ENTRY_BAT + " ใหม่ จะทำต่อจากขั้นที่ค้าง");
     line("    ระหว่างนี้น้องบอทใช้เสียง Windows ไปก่อนได้");
     return false;
   };
@@ -1015,10 +1039,10 @@ async function stepVoice() {
         const ok = await installVoice();
         if (!ok) continue;
       }
-      saveSettings({ ttsVoice: "local" });
+      saveSettings({ ttsVoice: "local", voiceSkip: "" });
       line("  ✓ ใช้เสียงน้องบอท — ถ้าบริการเสียงมีปัญหา จอจะใช้เสียง Windows แทนเอง");
     } else if (c === "2") {
-      saveSettings({ ttsVoice: "browser" });
+      saveSettings({ ttsVoice: "browser", voiceSkip: "1" }); // เลือกเอง — ไม่ต้องถามติดตั้งตอนเปิดระบบอีก
       line("  ✓ ใช้เสียง Windows ในเครื่องแสดงผล");
     } else if (c === "3") await setReferenceVoice();
     else if (c === "4") {
@@ -1228,7 +1252,7 @@ async function runServer() {
       line("  เปิดบริการเสียงแล้ว — ระหว่างโหลดโมเดลเสียง จอจะใช้เสียง Windows ไปก่อน");
     } else {
       voiceMode = "browser";
-      line("  ! ยังไม่ได้ติดตั้งเสียงน้องบอท — รอบนี้ใช้เสียง Windows (ติดตั้งได้ที่เมนู 5)");
+      line("  ! ยังไม่ได้ติดตั้งเสียงน้องบอท — รอบนี้ใช้เสียง Windows (ติดตั้งได้ด้วย ติดตั้งเสียง.bat หรือเมนู 6)");
     }
     line();
   } else if (API_PROVIDERS.includes(voiceMode)) {
@@ -1294,6 +1318,91 @@ async function runServer() {
 // =====================================================================
 // ลำดับหลัก
 // =====================================================================
+// ค่าเสียงมาตรฐานของน้องบอท — ทุกเครื่องที่เปิด ติดตั้งเสียง.bat จะได้ค่านี้เหมือนกัน
+const VOICE_STANDARD = { ttsVoice: "local", ttsSpeed: 1, ttsNfe: 32, voiceSkip: "" };
+
+/** เก็บเสียงต้นแบบที่ตั้งเองไว้ในโฟลเดอร์ย่อย (ไม่ลบ) เพื่อกลับไปใช้เสียงมาตรฐาน — คืนโฟลเดอร์ที่เก็บ หรือ "" */
+function shelveCustomVoice() {
+  if (!hasCustomVoice()) return "";
+  const dest = path.join(voiceDir(), `เก็บไว้-${new Date().toISOString().replace(/\D/g, "").slice(0, 14)}`);
+  fs.mkdirSync(dest, { recursive: true });
+  for (const f of fs.readdirSync(voiceDir())) if (/^ref\./i.test(f)) fs.renameSync(path.join(voiceDir(), f), path.join(dest, f));
+  return dest;
+}
+
+/** สร้างเสียงจริง เปิดให้ฟัง แล้วบอกเวลา — คืน "good" | "ok" | "slow" หรือ "" ถ้าสร้างไม่ได้ */
+async function proveVoice() {
+  let level = "";
+  await withVoiceService("ลองเสียง", async () => {
+    const h = await voiceHealth();
+    if (h?.device && h.device !== "cuda") line("  ! เสียงทำงานบนซีพียู ไม่ได้ใช้การ์ดจอ — จะช้ามาก ตรวจไดรเวอร์การ์ดจอ NVIDIA");
+    try {
+      const speed = readSettings().ttsSpeed;
+      line("  กำลังสร้างเสียงจริง...");
+      await synthOnce("ทดสอบ", speed); // อุ่นเครื่อง
+      const { wav, ms } = await synthOnce(SAMPLE_TEXT, speed);
+      line(`  ✓ สร้างเสียงได้: ใช้ ${(ms / 1000).toFixed(1)} วินาที ได้เสียงยาว ${wavSeconds(wav).toFixed(1)} วินาที`);
+      const v = speedVerdict(ms / 1000);
+      level = v.level;
+      line(`  ${v.text}`);
+      if (v.level !== "good") line("    ปรับได้ที่ เปิดระบบ.bat → เมนู 5 → 7");
+      const file = path.join(os.tmpdir(), `nongbot-voice-sample-${process.pid}.wav`);
+      fs.writeFileSync(file, wav);
+      line("  ▶ กำลังเล่นออกลำโพง...");
+      await playFile(file);
+      fs.rmSync(file, { force: true });
+    } catch (e) {
+      if (!level) line(`  ✗ สร้างเสียงไม่สำเร็จ (${e.message}) — ดูข้อความด้านบน`);
+    }
+  });
+  return level;
+}
+
+/** ติดตั้งเสียง.bat: ติดตั้งชุดเสียง → ตั้งค่ามาตรฐาน → ลองเสียง (ไม่แตะรหัสผู้ควบคุมและค่า LM Studio) */
+async function installVoiceMain() {
+  rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  let level = "";
+  if (await portInUse(TTS_PORT)) {
+    line("  ✗ น้องบอทเปิดอยู่ — ปิดหน้าต่าง เปิดระบบ.bat ก่อน แล้วเปิดไฟล์นี้ใหม่");
+  } else if (await installAll({ title: "น้องบอท — ติดตั้งชุดเสียง" })) {
+    const shelved = shelveCustomVoice();
+    saveSettings(VOICE_STANDARD);
+    line(`  ✓ ตั้งค่าเสียงมาตรฐานแล้ว: เสียงน้องบอท ความเร็ว ${VOICE_STANDARD.ttsSpeed} ความละเอียด ${VOICE_STANDARD.ttsNfe}`);
+    if (shelved) line(`    (เสียงต้นแบบที่เคยตั้งเองเก็บไว้ที่ ${shelved})`);
+    line();
+    level = await proveVoice();
+  }
+  line();
+  if (!level) line("  ✗ เสียงยังไม่พร้อม — แก้ตามข้อความด้านบน แล้วเปิด ติดตั้งเสียง.bat ใหม่");
+  else {
+    if (level === "slow") line("  ✓ ติดตั้งครบและสร้างเสียงได้ แต่การ์ดจอเครื่องนี้ช้า คำตอบสดส่วนใหญ่จอจะพูดด้วยเสียง Windows");
+    else line("  ✓ เสียงพร้อมใช้");
+    line("    ปิดหน้าต่างนี้ แล้วเปิด เปิดระบบ.bat ได้เลย");
+  }
+  await ask("  กด Enter เพื่อปิดหน้าต่าง: ");
+  rl.close();
+}
+
+/** ก่อนเปิดระบบ: ยังไม่มีชุดเสียง = ถามก่อน (ไม่ใช้เสียง Windows ไปเงียบ ๆ) */
+async function offerVoiceInstall() {
+  const s = readSettings();
+  if (s.voiceSkip || allInstalled() || API_PROVIDERS.includes(s.ttsVoice)) return;
+  line("  ! เครื่องนี้ยังไม่มีชุดเสียงน้องบอท (หรือเป็นรุ่นเก่า) — ถ้าไม่ติดตั้ง จอจะพูดด้วยเสียง Windows");
+  line("    1) ติดตั้งตอนนี้ (ดาวน์โหลดราว 5 GB)");
+  line("    2) รอบนี้ใช้เสียง Windows ไปก่อน");
+  line("    3) ใช้เสียง Windows ตลอด ไม่ต้องถามอีก");
+  for (;;) {
+    const c = await ask("  เลือก 1–3: ");
+    if (c === "1") {
+      if (await installAll()) saveSettings({ ttsVoice: "local", voiceSkip: "" });
+      return;
+    }
+    if (c === "2") return;
+    if (c === "3") return saveSettings({ ttsVoice: "browser", voiceSkip: "1" });
+    line("  ✗ พิมพ์ 1, 2 หรือ 3");
+  }
+}
+
 async function firstRunWizard() {
   // ติดตั้งก่อน (ปล่อยไว้ได้ยาว ๆ) แล้วค่อยตั้งค่าที่ต้องตอบเอง
   if (!allInstalled()) {
@@ -1332,7 +1441,10 @@ async function main() {
     await showSummary();
     const c = (await ask("  เลือก: ")).toLowerCase();
     line();
-    if (c === "") await runServer();
+    if (c === "") {
+      await offerVoiceInstall();
+      await runServer();
+    }
     else if (c === "1") await stepLmUrl();
     else if (c === "2") await stepModels();
     else if (c === "3") await stepPin({ allowSkip: true });
@@ -1349,7 +1461,7 @@ async function main() {
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
-  main().catch((err) => {
+  (INSTALL_VOICE_MODE ? installVoiceMain() : main()).catch((err) => {
     // ปิดหน้าต่าง/สตรีมจบ (เช่นกด Ctrl+Z) — จบเงียบ ๆ
     if (err?.code === "ABORT_ERR" || /closed/i.test(err?.message || "")) return;
     console.error("  เกิดข้อผิดพลาด:", err?.message || err);
