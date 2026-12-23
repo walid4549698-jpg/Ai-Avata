@@ -44,14 +44,25 @@ function diceCoefficient(a, b) {
 
 const WAKE_PREFIX_WINDOW = 12;
 
+// ตัวถอดเสียงเขียน "น้องบอท" ได้หลายแบบ รวมภาษาอังกฤษ — ใช้เพิ่มให้เองเมื่อคำเรียกมี "น้องบอท" (ไม่ต้องไปตั้งค่า)
+const SOUND_ALIKE = {
+  น้องบอท: ["น้องbot", "น้องbots", "น้องbolt", "น้องboss", "น้องball", "น้องbott", "น้องโบ๊ท", "น้องบ๊อท", "น้องบ๊อบ", "น้องบอต", "น้องบอร์ด", "น้องปอด", "น้องปอต", "น้องพอท", "น้องวอท", "นองบอท", "ลองบอท", "nongbot", "nongbob"],
+};
+
+function withSoundAlike(wakeWords) {
+  const extra = wakeWords.flatMap((w) => SOUND_ALIKE[normalize(String(w))] || []);
+  return extra.length ? [...wakeWords, ...extra] : wakeWords;
+}
+
 /**
  * ตรวจว่าข้อความมีคำเรียกอยู่หรือไม่
  * @returns {{matched:false}|{matched:true, exact:boolean, score:number, bare:boolean, remainder:string}}
  */
-export function detectWakeWord(text, wakeWords, wakeMatch = 0.75) {
-  if (!text || !Array.isArray(wakeWords) || wakeWords.length === 0) {
+export function detectWakeWord(text, configuredWords, wakeMatch = 0.75) {
+  if (!text || !Array.isArray(configuredWords) || configuredWords.length === 0) {
     return { matched: false };
   }
+  const wakeWords = withSoundAlike(configuredWords);
   const { norm, map } = normalizeWithMap(text);
   if (!norm) return { matched: false };
 
@@ -62,9 +73,9 @@ export function detectWakeWord(text, wakeWords, wakeMatch = 0.75) {
     if (!nw) continue;
     const searchArea = norm.slice(0, WAKE_PREFIX_WINDOW + nw.length);
     const idx = searchArea.indexOf(nw);
-    if (idx !== -1 && idx <= WAKE_PREFIX_WINDOW) {
+    // เจอหลายแบบ ใช้ตัวที่ยาวสุด ("น้องbots" ไม่เหลือ s ค้าง)
+    if (idx !== -1 && idx <= WAKE_PREFIX_WINDOW && (!best || nw.length > best.len)) {
       best = { idx, len: nw.length, exact: true, score: 1 };
-      break;
     }
   }
 

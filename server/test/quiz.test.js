@@ -282,6 +282,19 @@ test("ผ่านจอจริง: เรียกชื่อแล้วข
   display.send(JSON.stringify({ type: "user_text", id: "c", text: "อาคารสอง" }));
   assert.match((await fromDisplay("say", (m) => m.id === "c")).reply, /ถูกต้องครับ/);
 
+  // ตัวถอดเสียงเดาผิดในแบบแรก แต่แบบอื่นมีคำเรียก -> ใช้แบบที่มีคำเรียก
+  const other = new WebSocket(url);
+  await new Promise((r) => other.on("open", r));
+  const fromOther = inbox(other);
+  other.send(JSON.stringify({ type: "hello", role: "display", displayId: "other-screen", voices: [] }));
+  await fromOther("listening");
+  other.send(JSON.stringify({ type: "user_text", id: "d0", text: "คุยกันเองไม่ได้เรียก", alts: ["คุยกันเอง"] })); // ไม่มีคำเรียก ต้องเงียบ
+  other.send(JSON.stringify({ type: "user_text", id: "d", text: "ลองกบ", alts: ["น้องบอท"] }));
+  assert.equal((await fromOther("say")).id, "d");
+  const on = await fromOther("attention", (m) => m.on);
+  assert.ok(on.ms > 0 && on.ms <= 8000, "บอกจอว่าฟังต่ออีกนานเท่าไร");
+  other.terminate();
+
   // ปิดเกมไว้ / ไม่มีจอ → บอกผู้ควบคุม ไม่เริ่ม
   op.send(JSON.stringify({ type: "quiz_start", displayId: "no-such-screen" }));
   assert.match((await fromOp("quiz_notice")).message, /ไม่มีจอ/);

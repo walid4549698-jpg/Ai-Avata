@@ -26,3 +26,25 @@ test("หูเปิดอยู่แล้ว + พูดคำเรีย�
   const result = gate.decide(state, { text: "น้องบอท", isFinal: true, settings, present: true });
   assert.equal(result.action, "wake_ack");
 });
+
+test("พูดคร่อมเวลาหมด: ต่อเวลาระหว่างพูด ไม่ย่นเวลาเดิม และไม่เปิดหูที่ปิดแล้ว", () => {
+  const st = gate.createGateState();
+  gate.keepOpenWhileTalking(st);
+  assert.equal(gate.isEarOpen(st), false);
+  gate.openEar(st, 100);
+  gate.keepOpenWhileTalking(st);
+  assert.ok(gate.remainingMs(st) > 5000);
+  gate.openEar(st, 20000);
+  gate.keepOpenWhileTalking(st);
+  assert.ok(gate.remainingMs(st) > 15000);
+});
+
+test("closedRecently: เพิ่งหมดเวลาเท่านั้น", () => {
+  const st = gate.createGateState();
+  assert.equal(gate.closedRecently(st), false, "ไม่เคยคุย");
+  st.earOpen = true;
+  st.openUntil = Date.now() - 1000;
+  assert.equal(gate.closedRecently(st), true);
+  st.openUntil = Date.now() - 60000;
+  assert.equal(gate.closedRecently(st), false);
+});

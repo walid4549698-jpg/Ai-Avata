@@ -16,6 +16,7 @@ const avatarEl = document.getElementById("avatar");
 const subtitleEl = document.getElementById("subtitle");
 const idleHintEl = document.getElementById("idle-hint");
 const quizHintEl = document.getElementById("quiz-hint");
+const sttProblem = document.getElementById("stt-problem");
 const quizPanel = document.getElementById("quiz-panel");
 const quizPanelQuestion = document.getElementById("quiz-panel-question");
 const quizPanelChoices = document.getElementById("quiz-panel-choices");
@@ -110,7 +111,7 @@ function onSpeechEnded() {
   resumeTimer = setTimeout(() => {
     micBusy = false;
     updateMic();
-  }, 600);
+  }, 300); // กันเสียงก้องท้ายประโยคของน้องบอทเอง — สั้นไว้ คนมักตอบทันทีที่พูดจบ
 }
 
 function scheduleEmotionReset() {
@@ -161,6 +162,40 @@ function showQuizPanel(quiz) {
 function armQuizPanelTimer() {
   clearTimeout(quizPanelTimer);
   if (!quizPanel.hidden) quizPanelTimer = setTimeout(hideQuizPanel, QUIZ_PANEL_MS);
+}
+
+// ---------- บอกผู้ใช้ว่าได้ยินอะไร / รับเสียงไม่ได้เพราะอะไร ----------
+const STT_PROBLEM = {
+  network: "ระบบฟังเสียงต่ออินเทอร์เน็ตไม่ได้ — ตรวจเน็ตของเครื่องนี้",
+  mic: "ไม่พบไมโครโฟน — ตรวจว่าเสียบไมค์และเลือกเป็นไมค์หลักของ Windows แล้ว",
+  other: "ระบบฟังเสียงมีปัญหา กำลังลองใหม่",
+};
+let callFirstTimer = null;
+
+/** แสดงข้อความที่กำลังได้ยิน เฉพาะตอนกำลังคุยกับน้องบอท (ไม่แสดงเสียงคนเดินผ่าน) */
+function showHeard(text) {
+  if (attentionOn && phase === "listening") subtitleEl.textContent = `“${text}”`;
+}
+
+let attentionTimer = null;
+
+/** หมดเวลาฟัง → เลิกแสดงวงแสง "กำลังฟัง" ให้ตรงกับเซิร์ฟเวอร์ (ไม่อย่างนั้นคนพูดต่อแต่ข้อความถูกทิ้ง) */
+function armAttentionTimer(ms) {
+  clearTimeout(attentionTimer);
+  if (!attentionOn || !(ms > 0)) return;
+  attentionTimer = setTimeout(() => {
+    attentionOn = false;
+    if (phase !== "listening") return;
+    subtitleEl.textContent = "";
+    setPhase("idle");
+  }, ms);
+}
+
+/** เพิ่งคุยกันแล้วหมดเวลาฟัง — บอกให้เรียกชื่อก่อน แทนการเงียบไปเฉย ๆ */
+function showCallFirst() {
+  idleHintEl.classList.add("attention-hint");
+  clearTimeout(callFirstTimer);
+  callFirstTimer = setTimeout(() => idleHintEl.classList.remove("attention-hint"), 5000);
 }
 
 function handleThinking() {
@@ -270,6 +305,7 @@ function handleMessage(msg) {
       break;
     case "attention":
       attentionOn = !!msg.on;
+      armAttentionTimer(msg.ms);
       if (phase !== "thinking" && phase !== "speaking" && phase !== "error") {
         setPhase(attentionOn ? "listening" : "idle");
       } else {
@@ -284,6 +320,9 @@ function handleMessage(msg) {
       break;
     case "stop":
       handleStop();
+      break;
+    case "call_first":
+      showCallFirst();
       break;
     case "quiz_clear":
       hideQuizPanel();
@@ -333,11 +372,18 @@ function boot() {
   booted = true;
 
   stt.init({
-    onFinal: (text) => {
-      ws.send({ type: "user_text", id: uuid(), text });
+    onFinal: (text, alts) => {
+      showHeard(text);
+      ws.send({ type: "user_text", id: uuid(), text, alts });
     },
     onInterim: (text) => {
+      showHeard(text);
       ws.send({ type: "stt_interim", text });
+    },
+    onProblem: (kind) => {
+      sttProblem.hidden = !kind;
+      sttProblem.textContent = STT_PROBLEM[kind] || "";
+      ws.send({ type: "stt_problem", problem: kind });
     },
     onBlocked: () => {
       tapOverlay.hidden = false;

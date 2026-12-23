@@ -38,3 +38,12 @@ test("คำเรียกเพี้ยนมากเกินไป (ไม
   const r = detectWakeWord("ปลาทูทอด", wakeWords, 0.75);
   assert.equal(r.matched, false);
 });
+
+test("ตัวถอดเสียงเขียนชื่อเป็นแบบอื่น (รวมภาษาอังกฤษ) -> จับได้ และเหลือแต่คำถาม", () => {
+  for (const name of ["น้อง bot", "น้อง Bot", "น้อง boss", "น้องบอล", "น้องปอด", "ลองบอท", "นองบอท", "Nong Bot", "น้องบ๊อบ"]) {
+    const r = detectWakeWord(`${name} ห้องน้ำอยู่ไหน`, wakeWords, 0.75);
+    assert.equal(r.matched, true, name);
+    assert.equal(r.remainder, "ห้องน้ำอยู่ไหน", name);
+  }
+  for (const t of ["น้องไปไหนมา", "น้องสาวผมเรียนที่นี่", "ห้องน้ำอยู่ไหน", "boss อยู่ไหน"]) assert.equal(detectWakeWord(t, wakeWords, 0.75).matched, false, t);
+});

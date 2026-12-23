@@ -2,6 +2,7 @@
 import { v4 as uuid } from "uuid";
 import config from "./config.js";
 import * as gate from "./gate.js";
+import { detectWakeWord } from "./wakeword.js";
 import * as presenceMod from "./presence.js";
 import * as memory from "./memory.js";
 import * as brain from "./brain.js";
@@ -45,9 +46,10 @@ export function createHub({ getSettings, setSettings }) {
 
   function attentionPayload(gateState, explicitOn) {
     const on = explicitOn !== undefined ? explicitOn : gate.isEarOpen(gateState);
-    if (!on) return { on: false, until: null };
+    if (!on) return { on: false, until: null, ms: 0 };
     const until = gateState.openUntil && gateState.openUntil > Date.now() ? gateState.openUntil : Date.now();
-    return { on: true, until };
+    // ms = ฟังต่ออีกกี่มิลลิวินาที (นาฬิกาสองเครื่องอาจไม่ตรงกัน จอจึงใช้ค่านี้ ไม่ใช้ until)
+    return { on: true, until, ms: gate.remainingMs(gateState) || 8000 };
   }
 
   function displaysSummary() {
@@ -260,9 +262,21 @@ export function createHub({ getSettings, setSettings }) {
     }
   }
 
+  /** ตัวถอดเสียงเดามาหลายแบบ: เลือกแบบที่ตรงตัวเลือกเกม หรือแบบที่มีคำเรียก (หูปิดอยู่) ไม่มีก็ใช้แบบแรก */
+  function chooseHeard(doc, text, alts, s) {
+    const all = [text, ...alts];
+    const forQuiz = quiz.bestHeard(doc.displayId, all);
+    if (forQuiz && gate.isEarOpen(doc.gateState)) return forQuiz;
+    if (gate.isEarOpen(doc.gateState)) return text;
+    return all.find((t) => detectWakeWord(t, s.wakeWords, s.wakeMatch).matched) || text;
+  }
+
   function handleUserText(doc, data) {
-    const text = typeof data.text === "string" ? data.text.slice(0, MAX_USER_TEXT_CHARS) : "";
-    if (!text.trim()) return;
+    const clip = (t) => (typeof t === "string" ? t.slice(0, MAX_USER_TEXT_CHARS) : "");
+    const first = clip(data.text);
+    if (!first.trim()) return;
+    const alts = (Array.isArray(data.alts) ? data.alts : []).slice(0, 5).map(clip).filter((t) => t.trim());
+    const text = chooseHeard(doc, first, alts, settings());
     const id = data.id || uuid();
     const s = settings();
 
@@ -274,7 +288,11 @@ export function createHub({ getSettings, setSettings }) {
     const decision = gate.decide(doc.gateState, { text, isFinal: true, settings: effectiveSettingsFor(doc.displayId), present });
     broadcastDisplays();
 
-    if (decision.action === "discard") return;
+    if (decision.action === "discard") {
+      // เพิ่งคุยกันแล้วหมดเวลาฟัง — บอกที่จอให้เรียกชื่อก่อน
+      if (gate.closedRecently(doc.gateState)) send(doc.ws, "call_first", {});
+      return;
+    }
 
     if (decision.action === "wake_ack") {
       doc.calledByName = true; // คำถามถัดไปนับว่าเรียกชื่อก่อนถาม
@@ -297,6 +315,7 @@ export function createHub({ getSettings, setSettings }) {
     const present = presenceMod.getPresence(doc.displayId).present;
     const decision = gate.decide(doc.gateState, { text, isFinal: false, settings: effectiveSettingsFor(doc.displayId), present });
     if (decision.action !== "discard") {
+      gate.keepOpenWhileTalking(doc.gateState); // เริ่มพูดก่อนหมดเวลา ต้องได้พูดจนจบ
       send(doc.ws, "attention", attentionPayload(doc.gateState, true));
     }
     if (gate.isEarOpen(doc.gateState)) {
@@ -497,6 +516,13 @@ export function createHub({ getSettings, setSettings }) {
               else gate.openWakeWindow(doc.gateState, settings());
               send(doc.ws, "attention", attentionPayload(doc.gateState));
               broadcastDisplays();
+              break;
+            case "stt_problem":
+              if (data.problem) {
+                const why = { network: "ต่ออินเทอร์เน็ตไม่ได้", mic: "ไม่พบไมโครโฟน" }[data.problem] || "ระบบฟังเสียงมีปัญหา";
+                broadcastOperators("event", { displayId: doc.displayId, kind: "error", text: `จอนี้รับเสียงไม่ได้: ${why}`, at: Date.now() });
+                console.warn(`  [จอ ${doc.displayId}] รับเสียงไม่ได้: ${why}`);
+              }
               break;
             case "speech_error":
               broadcastOperators("event", { displayId: doc.displayId, kind: "error", text: data.message, at: Date.now() });

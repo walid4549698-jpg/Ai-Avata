@@ -81,6 +81,16 @@ export function decide(state, { text, isFinal, settings, present }) {
   return { action: "question", text: result.remainder, calledByName: true };
 }
 
+/** กำลังพูดอยู่ตอนใกล้หมดเวลา — ต่อเวลาให้พูดจบประโยค (ไม่ย่นเวลาที่เหลืออยู่) */
+export function keepOpenWhileTalking(state, ms = 6000) {
+  if (isEarOpen(state)) state.openUntil = Math.max(state.openUntil, Date.now() + ms);
+}
+
+/** หูเพิ่งปิดไปไม่นาน (ผู้ใช้น่าจะยังนึกว่าคุยอยู่) */
+export function closedRecently(state, ms = 20000) {
+  return !isEarOpen(state) && state.openUntil > 0 && Date.now() - state.openUntil <= ms;
+}
+
 export function openWakeWindow(state, settings) {
   openEar(state, (settings?.wakeWindowSec ?? 10) * 1000);
 }
@@ -96,6 +106,8 @@ export default {
   closeEar,
   remainingMs,
   decide,
+  keepOpenWhileTalking,
+  closedRecently,
   openWakeWindow,
   openBareAckWindow,
 };

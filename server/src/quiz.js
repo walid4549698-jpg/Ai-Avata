@@ -52,6 +52,12 @@ export function end(displayId) {
   return games.delete(displayId);
 }
 
+/** จากข้อความที่ตัวถอดเสียงเดามาหลายแบบ เลือกแบบที่ตรงกับตัวเลือกของคำถามตอนนี้ (ไม่มี = null) */
+export function bestHeard(displayId, candidates) {
+  const q = getGame(displayId)?.current;
+  return q?.bank ? candidates.find((t) => pickedChoice(t, q.bank)) || null : null;
+}
+
 export function status(displayId) {
   const g = getGame(displayId);
   if (!g) return null;
@@ -341,4 +347,4 @@ export function _resetAll() {
   recentSources.length = 0;
 }
 
-export default { isActive, isAwaitingAnswer, isStartRequest, start, handle, end, status, knowledgeChunks, phrases };
+export default { isActive, isAwaitingAnswer, isStartRequest, start, handle, end, status, knowledgeChunks, phrases, bestHeard };
