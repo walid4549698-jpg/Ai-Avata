@@ -23,6 +23,8 @@ export const DEFAULT_PRESET = DEFAULT_PROVIDER;
 const CLOUD_TIMEOUT_MS = 60000;
 
 const SYNTH_TIMEOUT_MS = 180000; // การ์ดจอเล็ก/ซีพียูช้ามาก — ปล่อยให้สร้างเสร็จแล้วเก็บแคชไว้ (จอใช้เสียง Windows ไปก่อนแล้ว)
+// เพิ่มเลขเมื่อแก้วิธีสร้างเสียงในเครื่อง — เสียงเก่าในแคช (เช่นที่มีคำหลุด) จะไม่ถูกใช้อีก
+const LOCAL_VOICE_REV = 2;
 const MAX_PENDING = 500;
 const MIN_CHUNK = 12; // ท่อนเสียงสั้นกว่านี้ให้รวมกับท่อนข้าง ๆ
 const MAX_CACHE_FILES = 1000;
@@ -73,7 +75,7 @@ export function keyFor(text, preset = presetKey()) {
     .createHash("sha256")
     .update(
       preset === "local"
-        ? `${preset}|${voiceId()}|${config.ttsSpeed}|${config.ttsNfe}|${text}`
+        ? `${preset}|v${LOCAL_VOICE_REV}|${voiceId()}|${config.ttsSpeed}|${config.ttsNfe}|${text}`
         : `${preset}|${cacheIdentity(preset, voiceSettings())}|${config.ttsSpeed}|${text}`,
       "utf8"
     )

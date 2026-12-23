@@ -19,6 +19,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import Response
 from pydantic import BaseModel
 
+from leak_guard import LEAK_THRESHOLD, REF_PAD_SEC, leak_score, pace_for, tail_fingerprint
 from thai_text import normalize
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -48,7 +49,7 @@ CFG = 2.0
 app = FastAPI()
 _lock = threading.Lock()
 _state = {"tts": None, "device": None, "error": None, "loading": True, "precision": None}
-_ref_cache = {"id": None, "audio": None, "text": None, "tmp": None}
+_ref_cache = {"id": None, "audio": None, "text": None, "tmp": None, "tail": None, "last_word": ""}
 
 
 def log(msg: str) -> None:
@@ -69,6 +70,14 @@ def find_reference():
     wav = os.path.join(DEFAULT_VOICE_DIR, "ref.wav")
     with open(os.path.join(DEFAULT_VOICE_DIR, "ref.txt"), encoding="utf-8") as fh:
         return wav, fh.read().strip(), "default"
+
+
+def last_word(text: str) -> str:
+    """คำสุดท้ายในคลิปต้นแบบ — ถ้าข้อความที่จะพูดมีคำนี้อยู่จริง ไม่ถือว่าหลุด"""
+    from pythainlp.tokenize import word_tokenize
+
+    words = [w for w in word_tokenize(text, keep_whitespace=False) if any(c.isalnum() for c in w)]
+    return words[-1] if words else ""
 
 
 def prepared_reference():
@@ -92,7 +101,12 @@ def prepared_reference():
         os.remove(tmp_wav)
     if _ref_cache["tmp"] and os.path.exists(_ref_cache["tmp"]):
         os.remove(_ref_cache["tmp"])
-    _ref_cache.update(id=rid, audio=audio, text=ref_text, tmp=audio)
+    # จำลายเสียงท้ายคลิปไว้ตรวจคำหลุด แล้วต่อช่วงเงียบท้ายคลิป
+    clip, clip_sr = sf.read(audio, dtype="float32", always_2d=True)
+    clip = clip.mean(axis=1)
+    tail = tail_fingerprint(clip, clip_sr)
+    sf.write(audio, np.concatenate([clip, np.zeros(int(clip_sr * REF_PAD_SEC), dtype=np.float32)]), clip_sr, subtype="PCM_16")
+    _ref_cache.update(id=rid, audio=audio, text=ref_text, tmp=audio, tail=tail, last_word=last_word(text))
     return audio, ref_text
 
 
@@ -112,6 +126,7 @@ def load_model():
             prepared_reference()
         with _lock:
             choose_precision()
+            leak_score(np.random.default_rng(0).normal(0, 0.1, SAMPLE_RATE), _ref_cache["tail"])  # อุ่นเครื่องตัวตรวจ (ครั้งแรกช้า)
         log(f"โหลดโมเดลเสียงเสร็จใน {time.time() - t0:.0f} วินาที พร้อมใช้งาน (โหมด {_state['precision']})")
     except Exception as e:  # noqa: BLE001 — แสดงให้ผู้ใช้เห็นในหน้าต่าง แล้วให้ Node ใช้เสียงสำรอง
         _state["tts"] = None
@@ -151,6 +166,23 @@ def run_infer(text: str, speed: float):
             set_max_chars=100,
             use_ipa=False,
         )
+    return wav, sr
+
+
+def speak(text: str, speed: float):
+    """สร้างเสียงโดยไม่ให้คำท้ายคลิปต้นแบบหลุดเข้ามา — ตรวจเจอจะสร้างใหม่หนึ่งครั้ง แล้วใช้อันที่ดีกว่า"""
+    from f5_tts_th.utils_infer import th_to_g2p
+
+    est_sec = len(th_to_g2p(text)) * 5 / (SAMPLE_RATE / 256) / speed  # สูตรเดียวกับที่โมเดลใช้เผื่อเวลา
+    pace = speed * pace_for(est_sec)
+    wav, sr = run_infer(text, pace)
+    if not audio_is_valid(wav) or (_ref_cache["last_word"] and _ref_cache["last_word"] in text):
+        return wav, sr
+    score = leak_score(wav, _ref_cache["tail"])
+    if score < LEAK_THRESHOLD:
+        wav2, sr2 = run_infer(text, pace * 1.1)
+        if audio_is_valid(wav2) and leak_score(wav2, _ref_cache["tail"]) > score:
+            return wav2, sr2
     return wav, sr
 
 
@@ -228,7 +260,7 @@ def synthesize(req: SynthRequest):
     speed = min(1.5, max(0.5, float(req.speed or 1.0)))
     with _lock:  # การ์ดจอใบเดียว ทำทีละประโยค
         try:
-            wav, sr = run_infer(text, speed)
+            wav, sr = speak(text, speed)
         except Exception as e:  # noqa: BLE001
             log(f"สร้างเสียงไม่สำเร็จ: {e}")
             raise HTTPException(500, "synthesis failed") from e

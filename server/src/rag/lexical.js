@@ -80,6 +80,27 @@ export function similarity(a, b) {
   return 0.5 * dice + 0.5 * overlap;
 }
 
+/** สัดส่วนของคำถามที่พบในข้อความ ถ่วงน้ำหนักให้ชิ้นที่หายาก (terms ของแต่ละข้อความเป็น Set) */
+function coverage(queryTerms, docs) {
+  const terms = [...new Set(queryTerms)];
+  const weight = terms.map((t) => {
+    const df = docs.reduce((n, d) => n + (d.has(t) ? 1 : 0), 0);
+    return Math.log(1 + (docs.length - df + 0.5) / (df + 0.5));
+  });
+  const total = weight.reduce((a, b) => a + b, 0) || 1;
+  return docs.map((d) => terms.reduce((sum, t, i) => sum + (d.has(t) ? weight[i] : 0), 0) / total);
+}
+
+/**
+ * คะแนนค้นข้อมูล 0..1 ของคำถามกับข้อความหลายท่อน — ดูว่าท่อนไหนมีคำในคำถามครบกว่า
+ * ไม่หักคะแนนท่อนยาว (ต่างจาก similarity) และคำที่มีแทบทุกท่อน เช่น "โรงเรียน" มีผลน้อย
+ */
+export function rankTexts(query, texts) {
+  const byWord = coverage(keywords(query), texts.map((t) => new Set(keywords(t))));
+  const byGram = coverage(bigrams(normalizeThai(query)), texts.map((t) => new Set(bigrams(normalizeThai(t)))));
+  return texts.map((_, i) => 0.5 * byWord[i] + 0.5 * byGram[i]);
+}
+
 /** หาข้อความที่คล้ายที่สุดใน candidates: [{text, ...}] คืน {item, score} หรือ null */
 export function bestMatch(query, candidates, getText) {
   let best = null;
@@ -91,4 +112,4 @@ export function bestMatch(query, candidates, getText) {
   return best;
 }
 
-export default { normalizeThai, keywords, bigramDice, similarity, bestMatch };
+export default { normalizeThai, keywords, bigramDice, similarity, rankTexts, bestMatch };

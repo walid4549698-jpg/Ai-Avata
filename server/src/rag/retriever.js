@@ -1,6 +1,6 @@
 // รวมผลค้นหา (สคริปต์ + ความรู้) — ข้อ 9.2
 import { loadIndex, searchVectors } from "./vector-store.js";
-import { similarity } from "./lexical.js";
+import { similarity, rankTexts } from "./lexical.js";
 import { embedTexts } from "../llm.js";
 
 /** หาคำถามในสคริปต์ที่ตรงที่สุด คืน {entryId, score, entry} หรือ null */
@@ -21,8 +21,9 @@ function toResult({ item, score }) {
 }
 
 function lexicalSearch(items, query, topK) {
+  const scores = rankTexts(query, items.map((it) => it.text));
   return items
-    .map((item) => ({ item, score: similarity(query, item.text) }))
+    .map((item, i) => ({ item, score: scores[i] }))
     .sort((a, b) => b.score - a.score)
     .slice(0, topK);
 }
