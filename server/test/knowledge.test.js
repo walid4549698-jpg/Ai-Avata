@@ -59,3 +59,12 @@ test("deleteKnowledge ลบตามนามสกุลที่ระบุ�
 test("cleanup", () => {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
+
+test("ท่อนที่หลุดจากหัวข้อได้หัวข้อนำหน้า และไม่ใส่ซ้ำ", async () => {
+  const { chunkText } = await import("../src/store/knowledge.js");
+  const long = "ก".repeat(300);
+  const chunks = chunkText(`# เรื่อง\r\n\r\n## อาคาร\r\n${long}\r\n\r\nมีห้องดนตรี ${long}`);
+  assert.equal(chunks.length, 2);
+  assert.ok(chunks[1].startsWith("## อาคาร\nมีห้องดนตรี"));
+  for (const c of chunks) assert.equal(c.split("## อาคาร").length - 1, 1);
+});

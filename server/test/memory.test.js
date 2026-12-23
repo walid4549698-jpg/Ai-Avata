@@ -1,88 +1,129 @@
-import { test } from "node:test";
+// ความจำบทสนทนาก่อนหน้า: ทดสอบกฎ และทดสอบผ่าน WebSocket ว่าเอไอได้เห็นบทสนทนาที่ถูกต้อง
+import { test, after } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { WebSocketServer, WebSocket } from "ws";
 
-const mockServer = http.createServer((req, res) => {
+const asked = []; // messages ที่ส่งให้เอไอแต่ละครั้ง (ไม่นับ system)
+let systemPrompt = "";
+const llm = http.createServer((req, res) => {
   let body = "";
   req.on("data", (c) => (body += c));
   req.on("end", () => {
-    const parsed = JSON.parse(body);
-    const userMsg = parsed.messages.find((m) => m.role === "user").content;
-    // จำลองการเขียนคำถามใหม่แบบง่ายๆ: ต่อหัวข้อจากคำถามก่อนหน้าเข้ากับ "วันเสาร์"
-    const standalone = userMsg.includes("วันเสาร์ล่ะ") ? "ห้องสมุดเปิดวันเสาร์กี่โมง" : userMsg;
     res.setHeader("Content-Type", "application/json");
-    res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ standalone }) } }] } ));
+    if (!req.url.endsWith("/chat/completions")) return res.end("{}");
+    const { messages } = JSON.parse(body);
+    systemPrompt = messages[0].content;
+    asked.push(messages.slice(1).map((m) => m.content));
+    res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ reply: `คำตอบที่ ${asked.length} ครับ`, emotion: "happy" }) } }] }));
   });
 });
-await new Promise((resolve) => mockServer.listen(0, resolve));
-const port = mockServer.address().port;
-process.env.LLM_BASE_URL = `http://127.0.0.1:${port}/v1`;
+await new Promise((r) => llm.listen(0, r));
+process.env.LLM_BASE_URL = `http://127.0.0.1:${llm.address().port}/v1`;
+process.env.TTS_VOICE = "browser";
+delete process.env.VISION_URL;
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "avatar-memory-"));
+for (const d of ["scripts", "knowledge", "logs", "index"]) fs.mkdirSync(path.join(tmp, d));
+process.env.DATA_DIR = tmp;
 
 const memory = await import("../src/memory.js");
+const { createHub } = await import("../src/ws-hub.js");
+const { DEFAULT_SETTINGS } = await import("../src/store/settings.js");
 
-test("isFollowUpCandidate: ข้อความสั้นหรือมีคำชี้ย้อนถือเป็นคำถามต่อ", () => {
-  assert.equal(memory.isFollowUpCandidate("แล้ววันเสาร์ล่ะ"), true);
-  assert.equal(memory.isFollowUpCandidate("โรงเรียนเปิดกี่โมงครับ"), false);
+const S = { memoryTurns: 1, memoryWindowSec: 25 };
+const turn = (question, answer = "ตอบครับ") => ({ question, answer, entryId: null });
+
+test("ถามต่อภายในเวลา -> ได้คำถาม+คำตอบล่าสุด 1 ข้อ", () => {
+  memory.reset("a");
+  memory.commitTurn("a", turn("ข้อเก่า"), S);
+  memory.commitTurn("a", turn("แผน ITP คืออะไร", "แผนบูรณาการครับ"), S);
+  memory.noteSpeechDone("a");
+  assert.deepEqual(memory.recall("a", "รับเข้าชั้นไหนบ้าง", S), [{ question: "แผน ITP คืออะไร", answer: "แผนบูรณาการครับ" }]);
 });
 
-test("ด่านเวลา: ยังไม่มี speech_done มาก่อน -> คำถามเดี่ยว", async () => {
-  const displayId = "test-display-1";
-  memory.reset(displayId);
-  const r = await memory.resolveQuestion(displayId, "ห้องสมุดเปิดกี่โมง", { memoryWindowSec: 25, memoryTurns: 2 });
-  assert.equal(r.standalone, "ห้องสมุดเปิดกี่โมง");
-  assert.equal(r.usedMemory, false);
+test("ยังไม่เคยคุย / ตั้ง memoryTurns 0 -> ไม่มีความจำ", () => {
+  memory.reset("b");
+  assert.deepEqual(memory.recall("b", "แล้ว ม.5 ล่ะ", S), []);
+  memory.commitTurn("b", turn("ก"), { ...S, memoryTurns: 0 });
+  assert.deepEqual(memory.recall("b", "แล้ว ม.5 ล่ะ", { ...S, memoryTurns: 0 }), []);
 });
 
-test("ถามต่อภายในเวลา -> เขียนคำถามใหม่โดยใช้หัวข้อก่อนหน้า", async () => {
-  const displayId = "test-display-2";
-  memory.reset(displayId);
-  const settings = { memoryWindowSec: 25, memoryTurns: 2 };
-  const first = await memory.resolveQuestion(displayId, "ห้องสมุดเปิดกี่โมง", settings);
-  memory.commitTurn(displayId, first.standalone, "library-hours", settings);
-  memory.noteSpeechDone(displayId);
-
-  const second = await memory.resolveQuestion(displayId, "แล้ววันเสาร์ล่ะ", settings);
-  assert.equal(second.usedMemory, true);
-  assert.equal(second.standalone, "ห้องสมุดเปิดวันเสาร์กี่โมง");
+test("เกินเวลา -> ล้างความจำ และคำตอบรับไม่ต่อเวลาให้", async () => {
+  const short = { ...S, memoryWindowSec: 0.05 };
+  memory.reset("c");
+  memory.commitTurn("c", turn("ก"), short);
+  memory.noteSpeechDone("c");
+  await new Promise((r) => setTimeout(r, 90));
+  memory.noteSpeechDone("c"); // พูดคำตอบรับ "ครับ ว่ายังไงครับ" จบ
+  assert.deepEqual(memory.recall("c", "แล้ว ม.5 ล่ะ", short), []);
+  assert.equal(memory.getTurns("c").length, 0);
 });
 
-test("รอเกิน memoryWindowSec -> ไม่เขียนคำถามใหม่ (ล้างความจำ)", async () => {
-  const displayId = "test-display-3";
-  memory.reset(displayId);
-  const settings = { memoryWindowSec: 0.05, memoryTurns: 2 }; // 50ms เพื่อให้เทสต์เร็ว
-  const first = await memory.resolveQuestion(displayId, "ห้องสมุดเปิดกี่โมง", settings);
-  memory.commitTurn(displayId, first.standalone, "library-hours", settings);
-  memory.noteSpeechDone(displayId);
-
-  await new Promise((r) => setTimeout(r, 150));
-
-  const second = await memory.resolveQuestion(displayId, "แล้ววันเสาร์ล่ะ", settings);
-  assert.equal(second.usedMemory, false);
-  assert.equal(second.standalone, "แล้ววันเสาร์ล่ะ");
+test("เรียกชื่อใหม่ -> คนใหม่ ล้างความจำ เว้นแต่ข้อความบอกว่าถามต่อ", () => {
+  for (const [text, want] of [["รับเข้าชั้นไหนบ้าง", 0], ["แล้ว ม.5 ล่ะ", 1]]) {
+    memory.reset("d");
+    memory.commitTurn("d", turn("ก"), S);
+    memory.noteSpeechDone("d");
+    assert.equal(memory.recall("d", text, S, { calledByName: true }).length, want, text);
+  }
 });
 
-test("คำถามใหม่ไม่เกี่ยวกัน (ไม่ผ่านด่าน ②) -> ตอบแบบเดี่ยว", async () => {
-  const displayId = "test-display-4";
-  memory.reset(displayId);
-  const settings = { memoryWindowSec: 25, memoryTurns: 2 };
-  const first = await memory.resolveQuestion(displayId, "ห้องสมุดเปิดกี่โมง", settings);
-  memory.commitTurn(displayId, first.standalone, "library-hours", settings);
-  memory.noteSpeechDone(displayId);
-
-  const second = await memory.resolveQuestion(displayId, "โรงอาหารอยู่ตรงไหน", settings);
-  assert.equal(second.usedMemory, false);
-  assert.equal(second.standalone, "โรงอาหารอยู่ตรงไหน");
+test("ไม่เก็บชื่อ/เบอร์โทรของผู้ถาม ทั้งในคำถามและคำตอบ", () => {
+  memory.reset("e");
+  memory.commitTurn("e", turn("ผมชื่อสมชายครับ เบอร์ 0812345678", "สวัสดีครับคุณสมชาย เบอร์ 0812345678 นะครับ"), S);
+  const saved = JSON.stringify(memory.getTurns("e"));
+  assert.ok(!saved.includes("สมชาย") && !saved.includes("0812345678"));
+  assert.ok(!memory.getTurns("e")[0].answer.includes("[ข้อมูลส่วนตัว]"));
 });
 
-test("commitTurn ไม่เก็บชื่อ/เบอร์โทรที่หลุดมา (ถูก scrub ก่อนเก็บ)", () => {
-  const displayId = "test-display-5";
-  memory.reset(displayId);
-  memory.commitTurn(displayId, "ผมชื่อสมชายครับ เบอร์ 0812345678", null, { memoryTurns: 2 });
-  const turns = memory.getTurns(displayId);
-  assert.ok(!turns[0].question.includes("สมชาย"));
-  assert.ok(!turns[0].question.includes("0812345678"));
+test("ผ่านจอจริง: ถามต่อเห็นข้อก่อนหน้า, เรียกชื่อใหม่ไม่เห็น, เรียกชื่อเฉย ๆ แล้วถามก็ไม่เห็น", async () => {
+  const settings = { ...DEFAULT_SETTINGS, mode: "rag", listenGate: "wakeword", quizEnabled: false };
+  const hub = createHub({ getSettings: () => settings, setSettings: () => {} });
+  const server = http.createServer();
+  hub.attach(new WebSocketServer({ server, path: "/ws" }));
+  await new Promise((r) => server.listen(0, r));
+  const ws = new WebSocket(`ws://127.0.0.1:${server.address().port}/ws`);
+  const waiting = [];
+  ws.on("message", (raw) => {
+    const m = JSON.parse(raw.toString());
+    const i = waiting.findIndex((w) => w.type === m.type);
+    if (i >= 0) waiting.splice(i, 1)[0].resolve(m);
+  });
+  const next = (type) => new Promise((resolve) => waiting.push({ type, resolve }));
+  await new Promise((r) => ws.on("open", r));
+  let p = next("listening");
+  ws.send(JSON.stringify({ type: "hello", role: "display", displayId: "mem-e2e", voices: [] }));
+  await p;
+  const say = async (text) => {
+    p = next("say");
+    ws.send(JSON.stringify({ type: "user_text", text }));
+    const m = await p;
+    p = next("attention"); // รอให้เซิร์ฟเวอร์รับรู้ว่าพูดจบและเปิดหูแล้ว
+    ws.send(JSON.stringify({ type: "speech_done", id: m.id }));
+    await p;
+    return m;
+  };
+
+  await say("น้องบอท แผน ITP คืออะไร");
+  assert.deepEqual(asked.at(-1), ["แผน ITP คืออะไร"]);
+  await say("รับเข้าชั้นไหนบ้าง");
+  assert.deepEqual(asked.at(-1), ["แผน ITP คืออะไร", JSON.stringify({ reply: "คำตอบที่ 1 ครับ", emotion: "neutral" }), "รับเข้าชั้นไหนบ้าง"]);
+  assert.match(systemPrompt, /ถามต่อจากบทสนทนาก่อนหน้า/);
+  await say("น้องบอท โรงอาหารอยู่ตรงไหน");
+  assert.deepEqual(asked.at(-1), ["โรงอาหารอยู่ตรงไหน"]);
+  assert.doesNotMatch(systemPrompt, /ถามต่อจากบทสนทนาก่อนหน้า/);
+  assert.equal((await say("น้องบอท")).source, "wake");
+  await say("มีสระว่ายน้ำไหม");
+  assert.deepEqual(asked.at(-1), ["มีสระว่ายน้ำไหม"]);
+
+  ws.close();
+  server.close();
 });
 
-test("cleanup mock server", (t) => {
-  mockServer.close();
+after(() => {
+  llm.close();
+  fs.rmSync(tmp, { recursive: true, force: true });
 });

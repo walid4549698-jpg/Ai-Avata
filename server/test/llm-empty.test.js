@@ -23,7 +23,7 @@ process.env.LLM_BASE_URL = `http://127.0.0.1:${mockServer.address().port}/v1`;
 process.env.LLM_TIMEOUT_MS = "5000";
 delete process.env.LLM_REASONING_EFFORT;
 
-const { askLLM, rewriteStandalone, withReasoning, sanitizeReply, ERROR_MESSAGES } = await import("../src/llm.js");
+const { askLLM, withReasoning, sanitizeReply, ERROR_MESSAGES } = await import("../src/llm.js");
 
 test("content ว่าง -> ok:false errorKey empty", async () => {
   nextContent = "";
@@ -56,14 +56,6 @@ test("คำขอส่ง reasoning_effort none และ max_tokens พอส
   assert.equal(r.ok, true);
   assert.equal(lastBody.reasoning_effort, "none");
   assert.ok(lastBody.max_tokens >= 1000);
-});
-
-test("rewriteStandalone ก็ส่ง reasoning_effort และ max_tokens 200", async () => {
-  nextContent = '{"standalone":"วันเสาร์โรงเรียนเปิดไหม"}';
-  const r = await rewriteStandalone({ history: ["โรงเรียนเปิดกี่โมง"], newText: "แล้ววันเสาร์ล่ะ" });
-  assert.equal(r.ok, true);
-  assert.equal(lastBody.reasoning_effort, "none");
-  assert.equal(lastBody.max_tokens, 200);
 });
 
 test("withReasoning ค่าว่าง -> ไม่ใส่ฟิลด์", () => {

@@ -145,7 +145,7 @@ export function createHub({ getSettings, setSettings }) {
     return s;
   }
 
-  async function handleQuestion(doc, id, text) {
+  async function handleQuestion(doc, id, text, { calledByName = false } = {}) {
     const s = settings();
     send(doc.ws, "attention", attentionPayload(doc.gateState, true));
     broadcastOperators("event", { displayId: doc.displayId, kind: "user_text", text, at: Date.now() });
@@ -162,19 +162,18 @@ export function createHub({ getSettings, setSettings }) {
         await handleQuiz(doc, id, text, s);
         return;
       }
-      const resolved = await memory.resolveQuestion(doc.displayId, text, s);
-      if (controller.aborted) return;
-      if (resolved.rewritten) {
+      const history = memory.recall(doc.displayId, text, s, { calledByName });
+      if (history.length > 0) {
         broadcastOperators("event", {
           displayId: doc.displayId,
-          kind: "rewrite",
-          text: resolved.rewritten,
+          kind: "memory_used",
+          text: history.map((h) => h.question).join(" / "),
           at: Date.now(),
         });
       }
-      const result = await brain.answerQuestion({ text: resolved.standalone, settings: s });
+      const result = await brain.answerQuestion({ text, settings: s, history });
       if (controller.aborted) return;
-      memory.commitTurn(doc.displayId, resolved.standalone, result.entryId, s);
+      if (!result.error) memory.commitTurn(doc.displayId, { question: text, answer: result.reply, entryId: result.entryId }, s);
 
       send(doc.ws, "say", { id, reply: result.reply, emotion: result.emotion, source: result.source, audio: audioFor(result.reply) });
       broadcastOperators("event", {
@@ -189,10 +188,9 @@ export function createHub({ getSettings, setSettings }) {
       logEvent({
         displayId: doc.displayId,
         kind: "say",
-        text: resolved.standalone,
+        text,
         reply: result.reply,
         source: result.source,
-        nameSource: text, // คำถามดิบ (คำถามที่เขียนใหม่อาจไม่มี "ผมชื่อ..." แล้ว) — ใช้หาชื่อที่ต้องกรอง ไม่ถูกบันทึก
       });
     } catch (err) {
       if (!controller.aborted) {
@@ -257,6 +255,7 @@ export function createHub({ getSettings, setSettings }) {
     if (decision.action === "discard") return;
 
     if (decision.action === "wake_ack") {
+      doc.calledByName = true; // คำถามถัดไปนับว่าเรียกชื่อก่อนถาม
       gate.openBareAckWindow(doc.gateState);
       send(doc.ws, "attention", attentionPayload(doc.gateState));
       send(doc.ws, "say", { id, reply: s.wakeAck, emotion: "happy", source: "wake", audio: audioFor(s.wakeAck) });
@@ -265,7 +264,9 @@ export function createHub({ getSettings, setSettings }) {
     }
 
     // action === 'question'
-    handleQuestion(doc, id, decision.text);
+    const calledByName = !!decision.calledByName || !!doc.calledByName;
+    doc.calledByName = false;
+    handleQuestion(doc, id, decision.text, { calledByName });
   }
 
   function handleInterim(doc, data) {

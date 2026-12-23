@@ -33,7 +33,7 @@ function needsWakeword(mode) {
 
 /**
  * ตัดสินว่าข้อความที่ได้ยินควรทำอะไร
- * @returns {{action:"discard"|"attention_only"|"wake_ack"|"question", text?:string}}
+ * @returns {{action:"discard"|"attention_only"|"wake_ack"|"question", text?:string, calledByName?:boolean}}
  */
 export function decide(state, { text, isFinal, settings, present }) {
   const mode = settings?.listenGate || "wakeword";
@@ -62,7 +62,9 @@ export function decide(state, { text, isFinal, settings, present }) {
       // เรียกชื่ออย่างเดียว ไม่มีคำถามตามมา → ตอบรับแบบ wake_ack เหมือนกรณีหูปิด
       return { action: "wake_ack" };
     }
-    return { action: "question", text: stillHasWake.matched ? stillHasWake.remainder : text };
+    return stillHasWake.matched
+      ? { action: "question", text: stillHasWake.remainder, calledByName: true }
+      : { action: "question", text };
   }
 
   const result = detectWakeWord(text, wakeWords, wakeMatch);
@@ -76,7 +78,7 @@ export function decide(state, { text, isFinal, settings, present }) {
   if (result.bare) {
     return { action: "wake_ack" };
   }
-  return { action: "question", text: result.remainder };
+  return { action: "question", text: result.remainder, calledByName: true };
 }
 
 export function openWakeWindow(state, settings) {

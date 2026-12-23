@@ -87,30 +87,34 @@ export function deleteKnowledge(name, ext = ".md") {
   return true;
 }
 
-/** แบ่งข้อความความรู้เป็นท่อนละ ~500 ตัวอักษร ตัดตามหัวข้อ/ย่อหน้าก่อน */
+/**
+ * แบ่งข้อความความรู้เป็นท่อนละ ~500 ตัวอักษร ตัดตามหัวข้อ/ย่อหน้าก่อน
+ * ท่อนที่ไม่ได้ขึ้นต้นด้วยหัวข้อจะใส่หัวข้อของมันนำหน้า — ไม่อย่างนั้นเอไออ่านต่อจากท่อนอื่นแล้วเข้าใจผิดเรื่อง
+ */
 export function chunkText(text, size = CHUNK_SIZE) {
-  const paragraphs = text.split(/\n(?=#)|\n{2,}/).map((p) => p.trim()).filter(Boolean);
+  const paragraphs = text.split(/\r?\n(?=#)|(?:\r?\n){2,}/).map((p) => p.trim()).filter(Boolean);
   const chunks = [];
+  let heading = "";
   let buf = "";
+  const flush = () => {
+    if (buf) chunks.push(buf);
+    buf = "";
+  };
   for (const para of paragraphs) {
+    const own = /^#+\s.*/.exec(para);
+    if (own) heading = own[0].trim();
+    const prefix = own || !heading ? "" : `${heading}\n`;
     if (para.length > size) {
-      if (buf) {
-        chunks.push(buf);
-        buf = "";
-      }
+      flush();
       for (let i = 0; i < para.length; i += size) {
-        chunks.push(para.slice(i, i + size));
+        chunks.push((i === 0 ? prefix : heading ? `${heading}\n` : "") + para.slice(i, i + size));
       }
       continue;
     }
-    if ((buf + "\n" + para).length > size) {
-      if (buf) chunks.push(buf);
-      buf = para;
-    } else {
-      buf = buf ? buf + "\n" + para : para;
-    }
+    if (buf && (buf + "\n" + para).length > size) flush();
+    buf = buf ? buf + "\n" + para : prefix + para;
   }
-  if (buf) chunks.push(buf);
+  flush();
   return chunks.filter((c) => c.trim().length > 0);
 }
 

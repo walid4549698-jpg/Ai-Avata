@@ -13,7 +13,7 @@ export const DEFAULT_SETTINGS = {
   activeScript: "default",
   scriptDirectThreshold: 0.8,
   ragTopK: 4,
-  memoryTurns: 2,
+  memoryTurns: 1, // จำคำถาม+คำตอบก่อนหน้ากี่ข้อ
   memoryWindowSec: 25,
   listenGate: config.listenGate || "wakeword",
   presenceMinFace: 0.15,

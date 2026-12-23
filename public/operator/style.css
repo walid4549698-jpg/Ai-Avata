@@ -98,7 +98,7 @@ body {
 .transcript-item { padding: 0.4rem 0.6rem; border-radius: 8px; background: #f0f2f6; font-size: 0.9rem; }
 .transcript-item.kind-interim { opacity: 0.6; font-style: italic; }
 .transcript-item.kind-user_text { background: #e3f0ff; }
-.transcript-item.kind-rewrite { background: #fff3cd; }
+.transcript-item.kind-memory_used { background: #fff3cd; }
 .transcript-item.kind-say { background: #e3ffe6; }
 .transcript-item.kind-error { background: #ffe0e0; }
 .transcript-divider { text-align: center; color: #888; font-size: 0.8rem; margin: 0.4rem 0; border-top: 1px dashed #bbb; padding-top: 0.3rem; }

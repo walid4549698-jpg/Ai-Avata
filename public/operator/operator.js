@@ -238,7 +238,7 @@ function renderDisplaysTable() {
 const KIND_LABEL = {
   interim: "กำลังถอดเสียง",
   user_text: "ได้ยิน",
-  rewrite: "เขียนใหม่",
+  memory_used: "จำได้ว่าถามก่อนหน้า",
   say: "ตอบ",
   error: "ผิดพลาด",
   memory_reset: "ล้างความจำ",

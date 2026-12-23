@@ -141,13 +141,17 @@ function warnBadReply(json) {
 }
 
 /**
- * ถาม LM Studio ด้วย system+user message เดียว ไม่มีประวัติ
+ * ถาม LM Studio — history = บทสนทนาก่อนหน้า [{ question, answer }] (ว่าง = คำถามเดี่ยว)
  */
-export async function askLLM({ systemPrompt, userText, temperature = 0.6 }) {
+export async function askLLM({ systemPrompt, userText, history = [], temperature = 0.6 }) {
   const body = {
     model: config.llmChatModel || undefined,
     messages: [
       { role: "system", content: systemPrompt },
+      ...history.flatMap((h) => [
+        { role: "user", content: h.question },
+        { role: "assistant", content: JSON.stringify({ reply: h.answer, emotion: "neutral" }) },
+      ]),
       { role: "user", content: userText },
     ],
     response_format: SCHEMA,
@@ -231,56 +235,6 @@ export async function askJSON({ systemPrompt, userText, name, schema, temperatur
   }
 }
 
-/** เรียกเขียนคำถามใหม่ (ข้อ 9.4) temperature 0, max_tokens 200, timeout 5s */
-export async function rewriteStandalone({ history, newText }) {
-  const schema = {
-    type: "json_schema",
-    json_schema: {
-      name: "standalone_question",
-      strict: true,
-      schema: {
-        type: "object",
-        properties: { standalone: { type: "string" } },
-        required: ["standalone"],
-        additionalProperties: false,
-      },
-    },
-  };
-  const historyText = history.map((h, i) => `${i + 1}) ${h}`).join("\n");
-  const body = {
-    model: config.llmChatModel || undefined,
-    messages: [
-      {
-        role: "system",
-        content:
-          "เขียนข้อความใหม่ให้เป็นคำถามที่เข้าใจได้ในตัวเอง ใช้หัวข้อจากคำถามก่อนหน้าเฉพาะเมื่อจำเป็น ห้ามเพิ่มข้อมูลอื่น ถ้าไม่เกี่ยวกันให้คืนข้อความเดิม",
-      },
-      {
-        role: "user",
-        content: `คำถามก่อนหน้า:\n${historyText}\n\nข้อความใหม่: ${newText}`,
-      },
-    ],
-    response_format: schema,
-    temperature: 0,
-    max_tokens: 200,
-    stream: false,
-  };
-  withReasoning(body);
-  try {
-    const res = await postJson(`${config.llmBaseUrl}/chat/completions`, body, 5000);
-    if (!res.ok) return { ok: false };
-    const json = await res.json();
-    const content = json?.choices?.[0]?.message?.content;
-    const parsed = JSON.parse(content);
-    if (typeof parsed.standalone === "string" && parsed.standalone.trim()) {
-      return { ok: true, standalone: parsed.standalone.trim() };
-    }
-    return { ok: false };
-  } catch {
-    return { ok: false };
-  }
-}
-
 export async function embedTexts(texts) {
   const body = { model: config.llmEmbedModel || undefined, input: texts };
   const res = await postJson(`${config.llmBaseUrl}/embeddings`, body, config.llmTimeoutMs);
@@ -306,4 +260,4 @@ export async function checkHealth() {
   return result;
 }
 
-export default { askLLM, askJSON, rewriteStandalone, embedTexts, checkHealth, sanitizeReply, parseModelContent, withReasoning, ERROR_MESSAGES };
+export default { askLLM, askJSON, embedTexts, checkHealth, sanitizeReply, parseModelContent, withReasoning, ERROR_MESSAGES };

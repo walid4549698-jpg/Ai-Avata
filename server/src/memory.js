@@ -1,89 +1,70 @@
-// ความจำแบบเป็นกลาง + เขียนคำถามใหม่ (ข้อ 9.4)
-import { rewriteStandalone } from "./llm.js";
-import { scrub } from "./privacy.js";
+// ความจำบทสนทนาก่อนหน้า (ข้อ 9.4) — เก็บในหน่วยความจำเท่านั้น ไม่เขียนลงไฟล์
+// จำคำถาม+คำตอบล่าสุด (memoryTurns ข้อ) แล้วส่งให้เอไอดูพร้อมคำถามใหม่ เพื่อให้ถามต่อได้ เช่น "แล้ว ม.5 ล่ะ"
+// แยกคนใหม่ด้วยเวลา (memoryWindowSec) และการเรียกชื่อน้องบอทใหม่
+import { extractNames, scrub, scrubWithNames, MASK } from "./privacy.js";
 
 const REFERENTIAL_WORDS = [
   "แล้ว", "ล่ะ", "อันนั้น", "ที่ว่า", "เมื่อกี้", "ตรงนั้น", "ที่นั่น",
   "เขา", "มัน", "อีกอัน", "ด้วยไหม", "ยังไงต่อ",
 ];
 
-const stateByDisplay = new Map();
+const turnsByDisplay = new Map(); // displayId -> [{ question, answer, entryId, at, spokenAt }]
 
-function getState(displayId) {
-  let s = stateByDisplay.get(displayId);
-  if (!s) {
-    s = { turns: [], lastSpeechDoneAt: null };
-    stateByDisplay.set(displayId, s);
-  }
-  return s;
+function turnsOf(displayId) {
+  let t = turnsByDisplay.get(displayId);
+  if (!t) turnsByDisplay.set(displayId, (t = []));
+  return t;
 }
 
 export function reset(displayId) {
-  stateByDisplay.set(displayId, { turns: [], lastSpeechDoneAt: null });
+  turnsByDisplay.set(displayId, []);
 }
 
+/** น้องบอทพูดคำตอบล่าสุดจบแล้ว — เริ่มนับเวลาความจำ (คำพูดอื่นหลังจากนั้น เช่นคำตอบรับ ไม่ต่อเวลา) */
 export function noteSpeechDone(displayId) {
-  getState(displayId).lastSpeechDoneAt = Date.now();
+  const last = turnsOf(displayId).at(-1);
+  if (last && !last.spokenAt) last.spokenAt = Date.now();
 }
 
-function stripEnding(text) {
-  return text.replace(/(ครับ|ค่ะ|คะ|นะ|จ้ะ|หน่อย|\s)+$/g, "");
-}
-
-/** กฎข้อ ② ดูเหมือนถามต่อไหม (ไม่ใช้ AI) */
-export function isFollowUpCandidate(text) {
-  const stripped = stripEnding(text.trim());
-  if (stripped.length > 0 && stripped.length < 12) return true;
+/** มีคำที่บอกว่ากำลังถามต่อจากเรื่องเดิมไหม */
+export function hasReferentialWord(text) {
   return REFERENTIAL_WORDS.some((w) => text.includes(w));
 }
 
 /**
- * ตัดสินคำถามฉบับสมบูรณ์สำหรับข้อความใหม่
- * คืน {standalone, rewritten, usedMemory}
+ * บทสนทนาก่อนหน้าที่ใช้กับข้อความนี้ได้ [{ question, answer }] — ว่าง = เริ่มคุยใหม่ (ล้างความจำแล้ว)
+ * @param calledByName เรียกชื่อน้องบอทก่อนถาม = น่าจะเป็นคนใหม่ เว้นแต่ข้อความบอกชัดว่าถามต่อ
  */
-export async function resolveQuestion(displayId, text, settings) {
-  const state = getState(displayId);
-  const memoryWindowMs = (settings?.memoryWindowSec ?? 25) * 1000;
-  const now = Date.now();
-
-  const timeGatePassed =
-    state.lastSpeechDoneAt !== null && now - state.lastSpeechDoneAt <= memoryWindowMs;
-
-  if (!timeGatePassed) {
+export function recall(displayId, text, settings, { calledByName = false } = {}) {
+  const turns = turnsOf(displayId);
+  const last = turns.at(-1);
+  const count = settings?.memoryTurns ?? 1;
+  const windowMs = (settings?.memoryWindowSec ?? 25) * 1000;
+  const expired = last && Date.now() - (last.spokenAt ?? last.at) > windowMs;
+  if (!last || count < 1 || expired || (calledByName && !hasReferentialWord(text))) {
     reset(displayId);
-    return { standalone: text, rewritten: null, usedMemory: false };
+    return [];
   }
-
-  if (state.turns.length === 0) {
-    return { standalone: text, rewritten: null, usedMemory: false };
-  }
-
-  if (!isFollowUpCandidate(text)) {
-    return { standalone: text, rewritten: null, usedMemory: false };
-  }
-
-  const memoryTurns = settings?.memoryTurns ?? 2;
-  const history = state.turns.slice(-memoryTurns).map((t) => t.question);
-
-  const result = await rewriteStandalone({ history, newText: text });
-  if (result.ok && result.standalone) {
-    return { standalone: result.standalone, rewritten: result.standalone, usedMemory: true };
-  }
-  return { standalone: text, rewritten: null, usedMemory: false };
+  return turns.slice(-count).map(({ question, answer }) => ({ question, answer }));
 }
 
-/** เก็บคำถามฉบับสมบูรณ์ + entryId ลงความจำ (ไม่เก็บคำตอบเต็ม) */
-export function commitTurn(displayId, question, entryId, settings) {
-  const state = getState(displayId);
-  const memoryTurns = settings?.memoryTurns ?? 2;
-  state.turns.push({ question: scrub(question), entryId: entryId ?? null, at: Date.now() });
-  if (state.turns.length > memoryTurns) {
-    state.turns.splice(0, state.turns.length - memoryTurns);
-  }
+/** เก็บคำถาม+คำตอบล่าสุด โดยกรองข้อมูลส่วนตัวของผู้ถามออกก่อน */
+export function commitTurn(displayId, { question, answer, entryId }, settings) {
+  const turns = turnsOf(displayId);
+  turns.push({
+    question: scrub(question),
+    // ในคำตอบตัดทิ้งเลย ไม่ใส่ป้ายแทน — เอไอจะได้ไม่พูดป้ายตาม
+    answer: scrubWithNames(answer ?? "", extractNames(question)).split(MASK).join(""),
+    entryId: entryId ?? null,
+    at: Date.now(),
+    spokenAt: null,
+  });
+  const count = Math.max(0, settings?.memoryTurns ?? 1);
+  turns.splice(0, Math.max(0, turns.length - count));
 }
 
 export function getTurns(displayId) {
-  return getState(displayId).turns.slice();
+  return turnsOf(displayId).slice();
 }
 
-export default { reset, noteSpeechDone, isFollowUpCandidate, resolveQuestion, commitTurn, getTurns };
+export default { reset, noteSpeechDone, hasReferentialWord, recall, commitTurn, getTurns };
