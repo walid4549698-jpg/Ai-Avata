@@ -15,6 +15,7 @@ const displayId = params.get("id") || "display-1";
 const avatarEl = document.getElementById("avatar");
 const subtitleEl = document.getElementById("subtitle");
 const idleHintEl = document.getElementById("idle-hint");
+const quizHintEl = document.getElementById("quiz-hint");
 const glowEl = document.getElementById("glow");
 const connectingBanner = document.getElementById("connecting");
 const listeningOffBanner = document.getElementById("listening-off");
@@ -46,6 +47,7 @@ let config = {
   greetingEmotion: "neutral",
   listenGate: "wakeword",
   idleHint: 'เรียก "น้องบอท" แล้วถามได้เลยครับ',
+  quizHint: "",
 };
 
 let phase = "connecting"; // connecting | idle | listening | thinking | speaking | error
@@ -64,6 +66,8 @@ function render() {
   avatarEl.classList.toggle("faded", phase === "connecting");
   glowEl.hidden = phase !== "listening";
   idleHintEl.hidden = phase !== "idle";
+  quizHintEl.hidden = phase !== "idle" || !config.quizHint;
+  quizHintEl.textContent = config.quizHint || "";
   idleHintEl.textContent = config.idleHint || "";
   connectingBanner.hidden = phase !== "connecting";
 }

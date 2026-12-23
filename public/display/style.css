@@ -78,11 +78,18 @@ html, body {
 }
 
 .idle-hint {
+  margin: 0; /* สองบรรทัดชิดกัน ไม่ดันตัวการ์ตูนตกขอบบน */
   max-width: 85vw;
   font-size: clamp(0.9rem, 1.8vw, 1.3rem);
   color: #cfe8ff;
   text-align: center;
   opacity: 0.85;
+}
+
+.quiz-hint {
+  margin-top: -0.8vh;
+  color: #ffd54f;
+  opacity: 1;
 }
 
 .banner {

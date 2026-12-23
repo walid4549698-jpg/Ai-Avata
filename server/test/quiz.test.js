@@ -89,6 +89,13 @@ test("คำขอเริ่มเกม / เลิกเล่น / ถา�
   assert.ok(rules.isRepeatText("ถามอีกทีได้ไหม"));
 });
 
+test("ประโยคคำถาม/ปฏิเสธที่มีคำว่าเล่นเกม ไม่เริ่มเกม แต่คำขอแบบสุภาพเริ่ม", () => {
+  for (const t of ["เล่นเกมในห้องเรียนได้ไหม", "ห้ามเล่นเกมหรือเปล่า", "มีชมรมเล่นเกมไหมครับ", "ไม่อยากเล่นเกม", "ควิซคืออะไร", "ทำไมนักเรียนชอบเล่นเกม", "ห้องไหนเล่นเกมได้"])
+    assert.ok(!rules.isStartRequest(t), t);
+  for (const t of ["เล่นเกม", "ขอเล่นเกมได้ไหมครับ", "มาเล่นเกมกันไหม", "อยากเล่นเกมชิงรางวัล", "เล่นเกมสตีมหน่อย", "ขอตอบคำถามโครงงานได้ไหม", "เล่นเกมอีกรอบได้มั้ย", "ถามผมหน่อยได้ไหม", "ผมกับเพื่อนอยากเล่นเกม"])
+    assert.ok(rules.isStartRequest(t), t);
+});
+
 test("ค่าตั้งของเกมถูกตรวจ (นอกช่วงถูกปฏิเสธ)", () => {
   assert.deepEqual(validatePartialSettings({ quizQuestions: 5, quizWinAt: 3, quizEnabled: false, quizAnswerSec: 30 }).errors, []);
   assert.ok(validatePartialSettings({ quizQuestions: 0 }).errors.length > 0);
@@ -263,6 +270,24 @@ test("ผ่านจอจริง: เรียกชื่อแล้วข
   assert.equal(alert.correct, 1);
   const ev = await fromOp("event", (m) => m.kind === "quiz_win");
   assert.match(ev.text, /นำรางวัลไปให้/);
+
+  // ผู้ควบคุมกดเริ่มเกมให้: กดซ้ำไม่เริ่มซ้อน และผู้เล่นตอบได้เลยโดยไม่ต้องเรียกชื่อ
+  questions = [Q_LIB];
+  op.send(JSON.stringify({ type: "quiz_start", displayId: "quiz-screen" }));
+  op.send(JSON.stringify({ type: "quiz_start", displayId: "quiz-screen" }));
+  assert.match((await fromOp("quiz_notice")).message, /กำลังเล่นเกมอยู่แล้ว/);
+  const byOp = await fromDisplay("say");
+  assert.ok(byOp.reply.includes(Q_LIB.question));
+  display.send(JSON.stringify({ type: "speech_done", id: byOp.id }));
+  display.send(JSON.stringify({ type: "user_text", id: "c", text: "อาคารสอง" }));
+  assert.match((await fromDisplay("say", (m) => m.id === "c")).reply, /ถูกต้องครับ/);
+
+  // ปิดเกมไว้ / ไม่มีจอ → บอกผู้ควบคุม ไม่เริ่ม
+  op.send(JSON.stringify({ type: "quiz_start", displayId: "no-such-screen" }));
+  assert.match((await fromOp("quiz_notice")).message, /ไม่มีจอ/);
+  settings = { ...settings, quizEnabled: false };
+  op.send(JSON.stringify({ type: "quiz_start" }));
+  assert.match((await fromOp("quiz_notice")).message, /เกมปิดอยู่/);
 
 });
 

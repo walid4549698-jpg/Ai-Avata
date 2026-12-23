@@ -45,6 +45,7 @@
         <p id="quiz-status" class="quiz-status">ยังไม่มีใครเล่น</p>
         <div class="row">
           <span id="quiz-winners">ผู้ชนะวันนี้: 0 คน</span>
+          <button type="button" id="quiz-start-btn">เริ่มเกม</button>
           <button type="button" id="quiz-stop-btn">จบเกมที่กำลังเล่น</button>
         </div>
       </div>
@@ -185,6 +186,9 @@
           </label>
           <label>คำที่ใช้ขอเริ่มเกม (คั่นด้วยจุลภาค)
             <input type="text" id="quiz-start-words">
+          </label>
+          <label>ข้อความชวนเล่นบนจอตอนว่าง (เว้นว่าง = ไม่แสดง)
+            <input type="text" name="quizIdleHint">
           </label>
           <label>ข้อความเมื่อชนะ ({correct} = จำนวนข้อที่ถูก, {total} = จำนวนข้อที่ถาม)
             <input type="text" name="quizWinMessage">

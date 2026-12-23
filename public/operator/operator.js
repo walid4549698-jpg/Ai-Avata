@@ -128,6 +128,9 @@ function handleWsMessage(msg) {
     case "error":
       showPinScreen(msg.message || "รหัส PIN ไม่ถูกต้อง");
       break;
+    case "quiz_notice":
+      quizStatusEl.textContent = msg.message || "";
+      break;
     case "displays":
       updateDisplays(msg);
       break;
@@ -308,6 +311,12 @@ document.getElementById("quiz-alert-done").addEventListener("click", () => {
   quizAlert.hidden = true;
 });
 
+document.getElementById("quiz-start-btn").addEventListener("click", () => {
+  const payload = { type: "quiz_start" };
+  const id = currentTargetDisplayId();
+  if (id) payload.displayId = id;
+  sendWs(payload);
+});
 document.getElementById("quiz-stop-btn").addEventListener("click", () => sendWs({ type: "quiz_stop" }));
 
 function addTranscriptEvent(evt) {
@@ -500,6 +509,7 @@ settingsForm.addEventListener("submit", async (e) => {
     }
   }
   payload.presenceGreet = settingsForm.elements.namedItem("presenceGreet").checked;
+  payload.quizIdleHint = settingsForm.elements.namedItem("quizIdleHint").value.trim(); // เว้นว่างได้ = ไม่แสดง
   payload.quizEnabled = settingsForm.elements.namedItem("quizEnabled").checked;
   if (wakeWords.length) payload.wakeWords = wakeWords;
   const startWords = document

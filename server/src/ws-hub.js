@@ -76,6 +76,7 @@ export function createHub({ getSettings, setSettings }) {
       greetingEmotion: s.greetingEmotion,
       listenGate: s.listenGate,
       idleHint: s.idleHint,
+      quizHint: s.quizEnabled === false ? "" : s.quizIdleHint || "",
     };
   }
 
@@ -238,6 +239,23 @@ export function createHub({ getSettings, setSettings }) {
     if (result.outcome === "win") announceWinner(doc, result);
   }
 
+  /** ผู้ควบคุมกดเริ่มเกมให้ (ไม่ต้องรอเสียงผู้เล่น) */
+  async function startQuizFor(doc, s) {
+    if (doc.quizStarting) return; // กดซ้ำระหว่างเอไอกำลังตั้งคำถาม
+    doc.quizStarting = true;
+    const prev = abortControllers.get(doc.displayId);
+    if (prev) prev.aborted = true; // ทิ้งคำตอบที่กำลังคิดค้างอยู่ ไม่ให้พูดแทรกเกม
+    const id = uuid();
+    send(doc.ws, "stop", {});
+    send(doc.ws, "attention", attentionPayload(doc.gateState, true));
+    send(doc.ws, "thinking", { id });
+    try {
+      await handleQuiz(doc, id, "", s);
+    } finally {
+      doc.quizStarting = false;
+    }
+  }
+
   function handleUserText(doc, data) {
     const text = typeof data.text === "string" ? data.text.slice(0, MAX_USER_TEXT_CHARS) : "";
     if (!text.trim()) return;
@@ -363,6 +381,25 @@ export function createHub({ getSettings, setSettings }) {
         setSettings(s);
         saveSettings(s);
         broadcastSettingsChanged();
+        break;
+      }
+      case "quiz_start": {
+        const s = settings();
+        const targets = targetDisplays(data.displayId);
+        const problem = s.quizEnabled === false
+          ? "เกมปิดอยู่ — เปิดได้ในแท็บตั้งค่า"
+          : targets.length === 0
+            ? "ยังไม่มีจอแสดงผลเชื่อมต่อ"
+            : targets.every((d) => quiz.isActive(d.displayId) || d.quizStarting)
+              ? "กำลังเล่นเกมอยู่แล้ว"
+              : "";
+        if (problem) {
+          send(ws, "quiz_notice", { message: problem }); // ไม่ใช้ "error" — แผงผู้ควบคุมถือว่ารหัส PIN ผิด
+          break;
+        }
+        for (const doc of targets) {
+          if (!quiz.isActive(doc.displayId)) startQuizFor(doc, s).catch(() => send(ws, "quiz_notice", { message: "เริ่มเกมไม่สำเร็จ ลองใหม่อีกครั้ง" }));
+        }
         break;
       }
       case "quiz_stop":

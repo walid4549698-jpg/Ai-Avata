@@ -73,9 +73,11 @@ body {
 .tab-btn {
   border: 1px solid #ccc;
   background: #fff;
+  color: #1a5fb4;
   padding: 0.5rem 1rem;
   border-radius: 8px 8px 0 0;
 }
+.tab-btn:hover { background: #e6eefb; }
 .tab-btn.active { background: #1a5fb4; color: #fff; border-color: #1a5fb4; }
 
 .tab-panel { display: none; }

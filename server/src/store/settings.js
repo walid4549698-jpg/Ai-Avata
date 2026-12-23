@@ -64,6 +64,7 @@ const FIELD_SPECS = {
   quizAnswerSec: { type: "number", min: QUIZ_LIMITS.answerSecMin, max: QUIZ_LIMITS.answerSecMax },
   quizStartWords: { type: "stringArray", min: 1, max: 30 },
   quizWinMessage: { type: "string", maxLen: 300 },
+  quizIdleHint: { type: "string", maxLen: 200, allowEmpty: true },
 };
 
 function validateField(key, value) {
