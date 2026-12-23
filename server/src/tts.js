@@ -24,6 +24,7 @@ const CLOUD_TIMEOUT_MS = 60000;
 
 const SYNTH_TIMEOUT_MS = 180000; // การ์ดจอเล็ก/ซีพียูช้ามาก — ปล่อยให้สร้างเสร็จแล้วเก็บแคชไว้ (จอใช้เสียง Windows ไปก่อนแล้ว)
 const MAX_PENDING = 500;
+const MIN_CHUNK = 12; // ท่อนเสียงสั้นกว่านี้ให้รวมกับท่อนข้าง ๆ
 const MAX_CACHE_FILES = 1000;
 
 export function presetKey(key = config.ttsVoice) {
@@ -94,7 +95,9 @@ export function splitForTts(text, firstMax = 40, restMax = 90) {
   for (const w of words) {
     const limit = chunks.length === 0 ? firstMax : restMax;
     const next = cur ? `${cur} ${w}` : w;
-    if (cur && next.length > limit) {
+    // ท่อนแรกสั้นจิ๋ว (เช่น "ครับ") ไม่ตัดแยก — พูดจบก่อนท่อนถัดไปสร้างเสร็จ แล้วจะเงียบค้างกลางประโยค
+    const tinyFirst = chunks.length === 0 && cur.length < MIN_CHUNK;
+    if (cur && !tinyFirst && next.length > limit) {
       chunks.push(cur);
       cur = w;
     } else {
@@ -103,7 +106,7 @@ export function splitForTts(text, firstMax = 40, restMax = 90) {
   }
   if (cur) chunks.push(cur);
   // ท่อนสุดท้ายสั้นมาก ๆ ให้รวมกับท่อนก่อนหน้า (กันเสียงขาดเป็นห้วง ๆ)
-  if (chunks.length > 1 && chunks[chunks.length - 1].length < 12) {
+  if (chunks.length > 1 && chunks[chunks.length - 1].length < MIN_CHUNK) {
     const last = chunks.pop();
     chunks[chunks.length - 1] += ` ${last}`;
   }

@@ -165,3 +165,10 @@ test("cleanup", () => {
   mock.close();
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
+
+test("ท่อนแรกสั้นจิ๋วรวมกับท่อนถัดไป ไม่ให้เงียบค้างกลางประโยค", () => {
+  const long = "โรงเรียนชลประทานวิทยาเป็นโรงเรียนเอกชนในระบบที่เปิดสอนตั้งแต่ระดับเตรียมอนุบาล";
+  const parts = tts.splitForTts(`ครับ ${long} ถึงมัธยมศึกษาปีที่หกนะครับ`);
+  assert.ok(parts[0].startsWith("ครับ โรงเรียน"));
+  assert.equal(parts.join(" "), `ครับ ${long} ถึงมัธยมศึกษาปีที่หกนะครับ`);
+});

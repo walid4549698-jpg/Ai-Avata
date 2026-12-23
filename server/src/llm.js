@@ -39,6 +39,9 @@ export function sanitizeReply(text) {
   // <think> ที่ไม่มีแท็กปิด (คำตอบถูกตัดกลางความคิด) — ตัดทิ้งตั้งแต่ <think> ไปจนจบ
   out = out.replace(/<think>[\s\S]*$/i, "");
   out = out.replace(/[*#]/g, "");
+  // รายการเป็นข้อ ๆ / ขึ้นบรรทัดใหม่ → ประโยคต่อเนื่อง (ใช้พูด ไม่ใช่อ่าน)
+  out = out.replace(/^[ \t]*[-•][ \t]+/gm, "");
+  out = out.replace(/\s+/g, " ");
   // ลบอีโมจิ (ช่วง unicode ของสัญลักษณ์รูปภาพทั่วไป)
   out = out.replace(
     /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{2190}-\u{21FF}\u{2B00}-\u{2BFF}\u{FE0F}]/gu,
@@ -49,30 +52,57 @@ export function sanitizeReply(text) {
   return out;
 }
 
-export function parseModelContent(content) {
-  let reply = "";
-  let emotion = "neutral";
+/** แปลงข้อความในเครื่องหมายคำพูดของ JSON ที่ไม่สมบูรณ์ให้เป็นข้อความปกติ (\n \" \u0e01 ฯลฯ) */
+function unescapeJson(raw) {
+  return raw
+    .replace(/\\u([0-9a-f]{4})/gi, (_, h) => String.fromCharCode(parseInt(h, 16)))
+    .replace(/\\[nrt]/g, " ")
+    .replace(/\\(["\\/])/g, "$1")
+    .replace(/\\(u[0-9a-f]{0,3})?$/i, ""); // รหัสที่ถูกตัดค้างท้ายข้อความ
+}
+
+/** ตัดประโยคที่พูดค้างทิ้ง เหลือถึงคำลงท้ายสุดท้าย — ไม่มีประโยคที่จบเลยคืน "" */
+function keepFinished(text) {
+  const ends = [...text.matchAll(/(?:ครับ|ค่ะ|คะ|[.!?])(?=\s|$)/g)];
+  const last = ends[ends.length - 1];
+  return last ? text.slice(0, last.index + last[0].length) : "";
+}
+
+/** แกะคำตอบจาก JSON ที่พัง (ถูกตัดกลางทาง / มีเครื่องหมายคำพูดหรือขึ้นบรรทัดดิบข้างใน) */
+function salvageReply(content) {
+  const head = /["']?reply["']?\s*:\s*"/i.exec(content);
+  // ไม่มีช่อง reply: ข้อความธรรมดาใช้ได้เลย แต่เศษ JSON ห้ามหลุดไปถึงจอ
+  if (!head) return /^\s*(?:```|[{[])/.test(content) ? "" : content;
+  const rest = content.slice(head.index + head[0].length);
+  const end = /"\s*(?:,\s*["']?emotion["']?\s*:|\}\s*(?:```\s*)?$)/i.exec(rest);
+  return end ? unescapeJson(rest.slice(0, end.index)) : keepFinished(unescapeJson(rest));
+}
+
+function parseObject(text) {
   try {
-    const parsed = JSON.parse(content);
+    const v = JSON.parse(text);
+    return v && typeof v === "object" ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+/** แกะคำตอบของโมเดล — reply ว่าง = ใช้ไม่ได้ (จะไม่คืนโครง JSON ดิบออกไปให้จอพูด) */
+export function parseModelContent(content) {
+  const text = String(content ?? "").replace(/<think>[\s\S]*?(?:<\/think>|$)/gi, "");
+  const parsed = parseObject(text) || parseObject(text.match(/\{[\s\S]*\}/)?.[0] ?? "");
+  let reply;
+  let emotion;
+  if (parsed) {
     reply = typeof parsed.reply === "string" ? parsed.reply : "";
     emotion = parsed.emotion;
-  } catch {
-    const match = typeof content === "string" ? content.match(/\{[\s\S]*\}/) : null;
-    if (match) {
-      try {
-        const parsed = JSON.parse(match[0]);
-        reply = typeof parsed.reply === "string" ? parsed.reply : "";
-        emotion = parsed.emotion;
-      } catch {
-        reply = String(content ?? "");
-      }
-    } else {
-      reply = String(content ?? "");
-    }
+    if (/^\s*\{\s*"reply"/.test(reply)) reply = salvageReply(reply); // โมเดลใส่ JSON ซ้อนมาในคำตอบ
+  } else {
+    reply = salvageReply(text);
+    emotion = /["']?emotion["']?\s*:\s*"(\w+)"/i.exec(text)?.[1];
   }
   if (!EMOTIONS.includes(emotion)) emotion = "neutral";
-  reply = sanitizeReply(reply);
-  return { reply, emotion };
+  return { reply: sanitizeReply(reply), emotion };
 }
 
 const SCHEMA = {
@@ -92,6 +122,24 @@ const SCHEMA = {
   },
 };
 
+// บางโมเดล (เช่น Gemma) คิดก่อนตอบราว 400 โทเคนแม้สั่งปิด — 600 ไม่พอ คำตอบจะขาดกลางประโยค
+// โมเดลที่ตอบเลยใช้แค่ราว 50–150 จึงไม่ช้าลง
+const REPLY_MAX_TOKENS = 1200;
+
+// แจ้งในหน้าต่างเปิดระบบเมื่อคำตอบใช้ไม่ได้ (ไม่เกินนาทีละครั้ง) — ไม่พิมพ์เนื้อหาคำตอบ
+let lastBadReplyWarnAt = 0;
+function warnBadReply(json) {
+  if (Date.now() - lastBadReplyWarnAt < 60000) return;
+  lastBadReplyWarnAt = Date.now();
+  const thinking = json?.usage?.completion_tokens_details?.reasoning_tokens || 0;
+  const why = thinking > 100
+    ? `โมเดล ${json?.model || ""} คิดก่อนตอบจนโควตาหมด — ปิดโหมดคิด (Thinking) ใน LM Studio หรือเลือกโมเดลอื่นที่เมนู 2`
+    : json?.choices?.[0]?.finish_reason === "length"
+      ? "คำตอบถูกตัดกลางทาง"
+      : "โมเดลตอบผิดรูปแบบ";
+  console.warn(`  [เอไอ] ${why}`);
+}
+
 /**
  * ถาม LM Studio ด้วย system+user message เดียว ไม่มีประวัติ
  */
@@ -104,25 +152,32 @@ export async function askLLM({ systemPrompt, userText, temperature = 0.6 }) {
     ],
     response_format: SCHEMA,
     temperature,
-    max_tokens: 600,
+    max_tokens: REPLY_MAX_TOKENS,
     stream: false,
   };
   withReasoning(body);
+  const deadline = Date.now() + config.llmTimeoutMs;
+  let last = { ok: false, errorKey: "empty" };
+  // คำตอบถูกตัด/ผิดรูปแบบจนใช้ไม่ได้ ถามซ้ำหนึ่งครั้งในเวลาที่เหลือ
+  for (let attempt = 0; attempt < 2 && deadline - Date.now() > 0; attempt++) {
+    const result = await requestReply(body, deadline - Date.now());
+    if (result.ok) return result;
+    if (result.errorKey !== "empty") return attempt === 0 ? result : last;
+    last = result;
+  }
+  // ใช้คำตอบไม่ได้ (เช่นคิดจนหมดโควตา) — ให้ระบบพูดประโยคสำรองแทนการเงียบหรืออ่านข้อมูลดิบ
+  return last;
+}
+
+async function requestReply(body, timeoutMs) {
   let res;
   try {
-    res = await postJson(`${config.llmBaseUrl}/chat/completions`, body, config.llmTimeoutMs);
+    res = await postJson(`${config.llmBaseUrl}/chat/completions`, body, timeoutMs);
   } catch (err) {
-    if (err.name === "AbortError") {
-      return { ok: false, errorKey: "timeout" };
-    }
-    return { ok: false, errorKey: "unreachable" };
+    return { ok: false, errorKey: err.name === "AbortError" ? "timeout" : "unreachable" };
   }
-  if (res.status === 404 || res.status === 503) {
-    return { ok: false, errorKey: "no_model" };
-  }
-  if (!res.ok) {
-    return { ok: false, errorKey: "unreachable" };
-  }
+  if (res.status === 404 || res.status === 503) return { ok: false, errorKey: "no_model" };
+  if (!res.ok) return { ok: false, errorKey: "unreachable" };
   let json;
   try {
     json = await res.json();
@@ -131,9 +186,11 @@ export async function askLLM({ systemPrompt, userText, temperature = 0.6 }) {
   }
   const content = json?.choices?.[0]?.message?.content;
   if (content === undefined) return { ok: false, errorKey: "no_model" };
-  const { reply, emotion } = parseModelContent(content ?? "");
-  // โมเดลตอบว่าง (เช่นคิดจนหมดโควตา) — ถือว่าล้มเหลว ให้ระบบพูดประโยคสำรองแทนการเงียบ
-  if (!reply.trim()) return { ok: false, errorKey: "empty" };
+  const { reply, emotion } = parseModelContent(content);
+  if (!reply) {
+    warnBadReply(json);
+    return { ok: false, errorKey: "empty" };
+  }
   return { ok: true, reply, emotion };
 }
 

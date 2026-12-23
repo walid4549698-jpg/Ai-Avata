@@ -61,3 +61,43 @@ test("askLLM เรียก mock LM Studio แล้ว parse คำตอบ�
   assert.equal(result.emotion, "happy");
   t.after(() => mockServer.close());
 });
+
+// ---------- JSON พัง: โครงข้อมูลห้ามหลุดไปถึงจอ ----------
+const noJson = (s) => assert.doesNotMatch(s, /reply|emotion|[{}]/);
+
+test("คำตอบถูกตัดกลางประโยคแรก -> ถือว่าไม่ได้คำตอบ ไม่ใช่พูด { \"reply\": ออกมา", () => {
+  const r = parseModelContent('{ "reply": "โรงเรียนชลประทานวิทยาเปิดสอนตั้งแต่ระดับเตรียมอนุบาลถึงมัธยมศึกษาปี');
+  assert.equal(r.reply, "");
+});
+
+test("คำตอบถูกตัดหลังจบประโยคแรก -> พูดเฉพาะประโยคที่จบ", () => {
+  const r = parseModelContent('{ "reply": "โรงเรียนเปิดเจ็ดโมงครึ่งครับ และเข้าแถว');
+  assert.equal(r.reply, "โรงเรียนเปิดเจ็ดโมงครึ่งครับ");
+});
+
+test("ขึ้นบรรทัดดิบ/เครื่องหมายคำพูดในคำตอบ/code fence -> ได้ข้อความครบ ไม่มีโครง JSON", () => {
+  for (const [src, want] of [
+    ['{ "reply": "สวัสดีครับ\nยินดีต้อนรับ", "emotion": "happy" }', "สวัสดีครับ ยินดีต้อนรับ"],
+    ['{ "reply": "ชื่อ "ชลประทาน" ครับ", "emotion": "happy" }', 'ชื่อ "ชลประทาน" ครับ'],
+    ['```json\n{"reply":"ชื่อ "ก" ครับ","emotion":"happy"}\n```', 'ชื่อ "ก" ครับ'],
+    ['{"reply":"ถูกครับ","emotion":"happy"', "ถูกครับ"],
+  ]) {
+    const r = parseModelContent(src);
+    assert.equal(r.reply, want);
+    assert.equal(r.emotion, "happy");
+    noJson(r.reply);
+  }
+});
+
+test("เศษ JSON ที่ไม่มีคำตอบ / JSON ซ้อนใน reply", () => {
+  for (const bad of ["{", '{ "rep', '{ "reply":', "```json", "[1,"]) assert.equal(parseModelContent(bad).reply, "", bad);
+  assert.equal(parseModelContent(JSON.stringify({ reply: '{ "reply": "สวัสดีครับ", "emotion": "happy" }', emotion: "happy" })).reply, "สวัสดีครับ");
+});
+
+test("โมเดลตอบเป็นข้อความธรรมดา ไม่ใช่ JSON -> ใช้ข้อความนั้น", () => {
+  assert.equal(parseModelContent("สวัสดีครับ").reply, "สวัสดีครับ");
+});
+
+test("คำตอบเป็นข้อ ๆ หลายบรรทัด -> รวมเป็นประโยคต่อเนื่อง", () => {
+  assert.equal(sanitizeReply("ข้อมูลครับ\n\n- มี 3 อาคาร\n- เปิด 8-16 น."), "ข้อมูลครับ มี 3 อาคาร เปิด 8-16 น.");
+});
