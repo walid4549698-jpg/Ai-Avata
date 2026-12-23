@@ -118,7 +118,8 @@ export function splitForTts(text, firstMax = 40, restMax = 90) {
 /** ลิงก์เสียงทีละท่อน [{ url, text }] หรือ null ถ้าไม่ได้ใช้เสียงจากเครื่องประมวลผล */
 export function audioFor(text) {
   if (!serverVoiceEnabled()) return null;
-  const parts = splitForTts(text)
+  // รับเป็นหลายท่อนได้ (เช่นเกม) — แบ่งเสียงแยกกัน จะได้ใช้เสียงที่เตรียมไว้ล่วงหน้า
+  const parts = [].concat(text).flatMap((t) => splitForTts(t))
     .map((t) => ({ url: audioUrlFor(t), text: t }))
     .filter((p) => p.url);
   return parts.length ? parts : null;

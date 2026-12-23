@@ -204,6 +204,10 @@ export function createHub({ getSettings, setSettings }) {
   }
 
   function broadcastQuiz(displayId, outcome) {
+    if (outcome === "stopped" || outcome === "left") {
+      const d = displays.get(displayId);
+      if (d) send(d.ws, "quiz_clear", {});
+    }
     broadcastOperators("quiz", { displayId, outcome, status: quiz.status(displayId), at: Date.now() });
   }
 
@@ -225,7 +229,7 @@ export function createHub({ getSettings, setSettings }) {
       ? await quiz.handle(doc.displayId, text, s, { answerChat })
       : await quiz.start(doc.displayId, s);
     if (!result) return;
-    send(doc.ws, "say", { id, reply: result.reply, emotion: result.emotion, source: "quiz", audio: audioFor(result.reply) });
+    send(doc.ws, "say", { id, reply: result.reply, emotion: result.emotion, source: "quiz", subtitle: result.subtitle, quiz: result.panel, audio: audioFor(result.segments ?? result.reply) });
     broadcastOperators("event", {
       displayId: doc.displayId,
       kind: "say",

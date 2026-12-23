@@ -1,8 +1,10 @@
-// เกมตอบคำถามชิงรางวัล — น้องบอทตั้งคำถามเองจากไฟล์ความรู้ (data/knowledge/*.md) แล้วตรวจคำตอบ
+// เกมตอบคำถามชิงรางวัล — ถามจากคลังที่เตรียมไว้ (data/quiz/*.json มีตัวเลือก)
+// ถ้ายังไม่มีคลัง เอไอตั้งคำถามเองจากไฟล์ความรู้ (data/knowledge/*.md) แล้วตรวจคำตอบ
 // เริ่มเมื่อมีคนพูดขอเล่น (คำใน quizStartWords) ระหว่างเกมยังคุยเรื่องอื่นได้ แล้วจะวนกลับมาถามข้อเดิม
 // ตอบถูกครบตามเกณฑ์ = ชนะ → แจ้งผู้ควบคุมให้นำรางวัลมาให้
 import { listKnowledge, readKnowledgeAnyExt, chunkText, isPersona } from "./store/knowledge.js";
 import { askJSON, sanitizeReply } from "./llm.js";
+import { loadBank, spokenChoices, spokenAnswer, pickedChoice } from "./quiz-bank.js";
 import {
   quizRules,
   roundOutcome,
@@ -101,7 +103,28 @@ const QUESTION_PROMPT =
   "- accept คือรูปแบบอื่นของคำตอบที่ถูก เช่น คำพ้อง ชื่อย่อ ตัวเลขเขียนเป็นคำอ่านภาษาไทย (2 → สอง)\n" +
   "- ห้ามซ้ำกับคำถามที่เคยถามแล้ว";
 
+/** เลือกข้อจากคลัง: ไม่ซ้ำในเกมเดียวกัน เลี่ยงข้อที่เพิ่งถามคนก่อน และสลับโครงงาน */
+function questionFromBank(game, bank) {
+  const left = bank.filter((q) => !game.usedSources.has(q.id));
+  if (!left.length) return null;
+  const fresh = left.filter((q) => !recentSources.includes(q.id));
+  const pool = fresh.length ? fresh : left;
+  const usedProjects = new Set(game.history.map((h) => h.project));
+  const other = pool.filter((q) => !usedProjects.has(q.project));
+  const from = other.length ? other : pool;
+  const q = from[Math.floor(deps.random() * from.length)];
+  game.usedSources.add(q.id);
+  recentSources.push(q.id);
+  while (recentSources.length > Math.floor(bank.length / 2)) recentSources.shift();
+  return { ...q, answerNo: q.answer, answer: q.choices[q.answer - 1], bank: q, source: q.id };
+}
+
 async function generateQuestion(game) {
+  const bank = loadBank();
+  if (bank.length) {
+    const q = questionFromBank(game, bank);
+    return q ? { ok: true, q } : { ok: false, why: "bank_used_up" };
+  }
   const chunks = knowledgeChunks();
   if (!chunks.length) return { ok: false, why: "no_data" };
   const avoid = new Set([...recentSources, ...game.usedSources]);
@@ -115,7 +138,7 @@ async function generateQuestion(game) {
       name: "quiz_question",
       schema: QUESTION_SCHEMA,
       temperature: 0.8,
-      maxTokens: 300,
+      maxTokens: 1000,
     });
     if (!r.ok) {
       if (r.errorKey !== "empty") return { ok: false, why: r.errorKey };
@@ -158,16 +181,22 @@ const JUDGE_PROMPT =
 /** คืน { kind, correct } */
 async function judge(q, text) {
   if (isQuitText(text)) return { kind: "quit", correct: false };
-  if (quickMatch(text, [q.answer, ...q.accept])) return { kind: "answer", correct: true };
+  if (q.bank) {
+    const n = pickedChoice(text, q.bank);
+    if (n) return { kind: "answer", correct: n === q.answerNo };
+    if (isRepeatText(text)) return { kind: "repeat", correct: false };
+  } else if (quickMatch(text, [q.answer, ...q.accept])) return { kind: "answer", correct: true };
   if (isRepeatText(text)) return { kind: "repeat", correct: false };
   const r = await deps.askJSON({
     systemPrompt: JUDGE_PROMPT,
-    userText: `คำถาม: ${q.question}\nคำตอบที่ถูกต้อง: ${q.answer}${q.accept.length ? `\nคำตอบที่ยอมรับ: ${q.accept.join(", ")}` : ""}\nข้อความของผู้เล่น: ${text}`,
+    userText: `คำถาม: ${q.question}${q.bank ? `\nตัวเลือก: ${spokenChoices(q.bank)}` : ""}\nคำตอบที่ถูกต้อง: ${q.answer}${q.accept.length ? `\nคำตอบที่ยอมรับ: ${q.accept.join(", ")}` : ""}\nข้อความของผู้เล่น: ${text}`,
     name: "quiz_judge",
     schema: JUDGE_SCHEMA,
     temperature: 0,
-    maxTokens: 60,
+    maxTokens: 800, // โมเดลที่คิดก่อนตอบ (เช่น Gemma) ใช้ราว 400 โทเคนก่อนเริ่มตอบ
   });
+  // มีตัวเลือกแต่ฟังไม่ออกและเอไอช่วยตัดสินไม่ได้ — ถามซ้ำ ไม่ตัดสินว่าผิด
+  if (!r.ok && q.bank) return { kind: "repeat", correct: false };
   if (!r.ok) return { kind: "answer", correct: false }; // ตรวจด้วย AI ไม่ได้ — ถือว่าตอบไม่ตรง
   const kind = ["answer", "chat", "repeat", "quit"].includes(r.data.kind) ? r.data.kind : "answer";
   return { kind, correct: kind === "answer" && r.data.correct === true };
@@ -180,6 +209,44 @@ const NO_QUESTION = {
   no_data: "ตอนนี้ยังไม่มีข้อมูลให้น้องบอทตั้งคำถามเลยครับ ไว้เล่นกันครั้งหน้านะครับ",
   default: "ขอโทษครับ ตอนนี้น้องบอทยังตั้งคำถามไม่ได้ ลองพูดว่าเล่นเกมอีกครั้งนะครับ",
 };
+
+/** ท่อนที่ใช้ถามคำถามนี้ (คลัง: คำถาม + ตัวเลือก) */
+const askSegments = (q) => (q.bank ? [q.question, spokenChoices(q.bank)] : [q.question]);
+
+/**
+ * รวมผลหนึ่งตา: segments = ท่อนที่พูด (แยกไว้ให้เตรียมเสียงล่วงหน้าได้), panel = ตัวเลือกที่ขึ้นจอ
+ * subtitle = คำบรรยายที่ไม่อ่านตัวเลือกซ้ำกับที่ขึ้นจออยู่แล้ว
+ */
+function turnResult(segments, q, rest) {
+  const parts = segments.filter(Boolean);
+  const out = { reply: parts.join(" "), segments: parts, ...rest };
+  if (!q?.bank) return out;
+  const choices = spokenChoices(q.bank);
+  return { ...out, subtitle: parts.filter((p) => p !== choices).join(" "), panel: { question: q.question, choices: q.bank.choices } };
+}
+
+/** ประโยคของเกมที่พูดซ้ำบ่อย — ใช้เตรียมเสียงไว้ล่วงหน้าตอนเปิดระบบ */
+export function phrases(settings) {
+  if (settings?.quizEnabled === false) return [];
+  const bank = loadBank();
+  if (!bank.length) return [];
+  const { total } = quizRules(settings);
+  return [
+    introText(settings, true), "ข้อแรกครับ", CORRECT_TEXT, WRONG_TEXT,
+    ...Array.from({ length: total - 1 }, (_, i) => nextText(i + 2)),
+    ...bank.flatMap((q) => [q.question, spokenChoices(q), spokenAnswer(q)]),
+  ];
+}
+
+const CORRECT_TEXT = "ถูกต้องครับ เก่งมาก";
+const WRONG_TEXT = "ยังไม่ถูกครับ";
+const nextText = (n) => `ข้อที่ ${n} ครับ`;
+const introText = (settings, withChoices) =>
+  `ได้เลยครับ มาเล่นเกมตอบคำถามกัน ${describeRules(settings)}${withChoices ? " ตอบเป็นหมายเลขข้อหรือพูดคำตอบก็ได้ครับ" : ""}`;
+const feedbackSegments = (q, correct) =>
+  q.bank
+    ? [correct ? CORRECT_TEXT : WRONG_TEXT, spokenAnswer(q.bank)]
+    : [correct ? `ถูกต้องครับ คำตอบคือ ${q.answer}` : `ยังไม่ถูกครับ คำตอบที่ถูกคือ ${q.answer}`];
 
 /**
  * เริ่มเกมใหม่ คืน { reply, emotion, outcome:"start"|"unavailable" }
@@ -195,8 +262,8 @@ export async function start(displayId, settings) {
   game.current = r.q;
   game.lastAt = deps.now();
   games.set(displayId, game);
-  const intro = `ได้เลยครับ มาเล่นเกมตอบคำถามกัน ${describeRules(settings)}`;
-  return { reply: `${intro} ${total > 1 ? "ข้อแรกครับ " : ""}${r.q.question}`, emotion: "happy", outcome: "start", question: r.q };
+  const segments = [introText(settings, !!r.q.bank), total > 1 ? "ข้อแรกครับ" : "", ...askSegments(r.q)];
+  return turnResult(segments, r.q, { emotion: "happy", outcome: "start", question: r.q });
 }
 
 /**
@@ -217,37 +284,37 @@ export async function handle(displayId, text, settings, { answerChat } = {}) {
     return { reply: `ได้เลยครับ จบเกมแล้ว คำตอบข้อนี้คือ ${q.answer} ไว้มาเล่นใหม่นะครับ`, emotion: "neutral", outcome: "quit" };
   }
   if (verdict.kind === "repeat") {
-    return { reply: `คำถามคือ ${q.question}`, emotion: "neutral", outcome: "repeat" };
+    return turnResult([q.bank ? "คำถามคือ" : `คำถามคือ ${q.question}`, ...(q.bank ? askSegments(q) : [])], q, { emotion: "neutral", outcome: "repeat" });
   }
   if (verdict.kind === "chat") {
     const other = answerChat ? await answerChat(text) : "";
     game.lastAt = deps.now();
-    return { reply: `${other ? `${other} ` : ""}กลับมาที่คำถามนะครับ ${q.question}`, emotion: "neutral", outcome: "chat" };
+    return turnResult([other, "กลับมาที่คำถามนะครับ", ...askSegments(q)], q, { emotion: "neutral", outcome: "chat" });
   }
 
   // ตอบแล้ว (ถูกหรือผิด)
   game.asked += 1;
   if (verdict.correct) game.correct += 1;
-  game.history.push({ question: q.question, answer: q.answer, said: text, correct: verdict.correct });
-  const feedback = verdict.correct ? `ถูกต้องครับ คำตอบคือ ${q.answer}` : `ยังไม่ถูกครับ คำตอบที่ถูกคือ ${q.answer}`;
+  game.history.push({ question: q.question, answer: q.answer, said: text, correct: verdict.correct, project: q.project });
+  const feedback = feedbackSegments(q, verdict.correct);
   const state = { correct: game.correct, asked: game.asked, total: game.total, need: game.need };
   const outcome = roundOutcome(state);
 
   if (outcome === "win") {
     games.delete(displayId);
     const msg = fillTemplate(settings?.quizWinMessage || QUIZ_DEFAULTS.quizWinMessage, { correct: game.correct, total: game.asked, need: game.need });
-    return { reply: `${feedback} ${msg}`, emotion: "happy", outcome: "win", correct: game.correct, total: game.asked, need: game.need };
+    return turnResult([...feedback, msg], null, { emotion: "happy", outcome: "win", correct: game.correct, total: game.asked, need: game.need });
   }
   if (outcome === "lose") {
     games.delete(displayId);
-    return {
-      reply: `${feedback} เสียดายจังครับ รอบนี้ตอบถูก ${game.correct} จาก ${game.asked} ข้อ ถ้าอยากลองใหม่ พูดว่าเล่นเกมได้เลยนะครับ`,
+    const msg = `เสียดายจังครับ รอบนี้ตอบถูก ${game.correct} จาก ${game.asked} ข้อ ถ้าอยากลองใหม่ พูดว่าเล่นเกมได้เลยนะครับ`;
+    return turnResult([...feedback, msg], null, {
       emotion: "sad",
       outcome: "lose",
       correct: game.correct,
       total: game.asked,
       need: game.need,
-    };
+    });
   }
 
   // ถามข้อต่อไป
@@ -256,18 +323,17 @@ export async function handle(displayId, text, settings, { answerChat } = {}) {
   game.lastAt = deps.now();
   if (!next.ok) {
     games.delete(displayId);
-    return { reply: `${feedback} ขอโทษครับ น้องบอทตั้งคำถามข้อต่อไปไม่ได้ ขอจบเกมไว้ตรงนี้นะครับ`, emotion: "sad", outcome: "error" };
+    return turnResult([...feedback, "ขอโทษครับ น้องบอทตั้งคำถามข้อต่อไปไม่ได้ ขอจบเกมไว้ตรงนี้นะครับ"], null, { emotion: "sad", outcome: "error" });
   }
   game.current = next.q;
-  return {
-    reply: `${feedback} ข้อที่ ${game.asked + 1} ครับ ${next.q.question}`,
+  return turnResult([...feedback, nextText(game.asked + 1), ...askSegments(next.q)], next.q, {
     emotion: verdict.correct ? "happy" : "neutral",
     outcome: verdict.correct ? "correct" : "wrong",
     correct: game.correct,
     total: game.total,
     need: game.need,
     question: next.q,
-  };
+  });
 }
 
 export function _resetAll() {
@@ -275,4 +341,4 @@ export function _resetAll() {
   recentSources.length = 0;
 }
 
-export default { isActive, isAwaitingAnswer, isStartRequest, start, handle, end, status, knowledgeChunks };
+export default { isActive, isAwaitingAnswer, isStartRequest, start, handle, end, status, knowledgeChunks, phrases };

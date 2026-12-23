@@ -16,6 +16,9 @@ const avatarEl = document.getElementById("avatar");
 const subtitleEl = document.getElementById("subtitle");
 const idleHintEl = document.getElementById("idle-hint");
 const quizHintEl = document.getElementById("quiz-hint");
+const quizPanel = document.getElementById("quiz-panel");
+const quizPanelQuestion = document.getElementById("quiz-panel-question");
+const quizPanelChoices = document.getElementById("quiz-panel-choices");
 const glowEl = document.getElementById("glow");
 const connectingBanner = document.getElementById("connecting");
 const listeningOffBanner = document.getElementById("listening-off");
@@ -66,7 +69,7 @@ function render() {
   avatarEl.classList.toggle("faded", phase === "connecting");
   glowEl.hidden = phase !== "listening";
   idleHintEl.hidden = phase !== "idle";
-  quizHintEl.hidden = phase !== "idle" || !config.quizHint;
+  quizHintEl.hidden = phase !== "idle" || !config.quizHint || !quizPanel.hidden;
   quizHintEl.textContent = config.quizHint || "";
   idleHintEl.textContent = config.idleHint || "";
   connectingBanner.hidden = phase !== "connecting";
@@ -124,6 +127,42 @@ function applyConfig() {
   render();
 }
 
+// ---------- ตัวเลือกของเกมตอบคำถาม ----------
+const QUIZ_PANEL_MS = 95 * 1000; // เกมจบเองเมื่อไม่มีใครตอบ 90 วินาที
+let quizPanelTimer = null;
+
+function hideQuizPanel() {
+  clearTimeout(quizPanelTimer);
+  quizPanel.hidden = true;
+  document.body.classList.remove("quiz-on");
+  render();
+}
+
+function showQuizPanel(quiz) {
+  quizPanelQuestion.textContent = quiz.question || "";
+  quizPanelChoices.replaceChildren(
+    ...quiz.choices.map((text, i) => {
+      const li = document.createElement("li");
+      const no = document.createElement("span");
+      no.className = "quiz-choice-no";
+      no.textContent = String(i + 1);
+      const label = document.createElement("span");
+      label.textContent = text;
+      li.append(no, label);
+      return li;
+    })
+  );
+  quizPanel.hidden = false;
+  document.body.classList.add("quiz-on");
+  render();
+}
+
+/** น้องบอทพูดจบแล้ว เริ่มนับเวลารอคำตอบ */
+function armQuizPanelTimer() {
+  clearTimeout(quizPanelTimer);
+  if (!quizPanel.hidden) quizPanelTimer = setTimeout(hideQuizPanel, QUIZ_PANEL_MS);
+}
+
 function handleThinking() {
   subtitleEl.textContent = "";
   setPhase("thinking");
@@ -132,8 +171,11 @@ function handleThinking() {
 function handleSay(msg) {
   currentEmotion = normalizeEmotion(msg.emotion);
   const startSpeaking = () => {
-    subtitleEl.textContent = msg.reply || "";
+    subtitleEl.textContent = msg.subtitle || msg.reply || "";
     setPhase("speaking");
+    // ตัวเลือกขึ้นพร้อมเสียง ส่วนข้อความอื่นที่ไม่ใช่คำถามเกมให้เอาตัวเลือกออก
+    if (msg.quiz && Array.isArray(msg.quiz.choices)) showQuizPanel(msg.quiz);
+    else if (msg.source !== "wake") hideQuizPanel();
   };
   // มีเสียงจากเครื่องประมวลผล → คงท่าคิดไว้จนเสียงเริ่มจริง (คำบรรยายกับเสียงจะได้มาพร้อมกัน)
   if (msg.audio) setPhase("thinking");
@@ -148,6 +190,7 @@ function handleSay(msg) {
       },
       onDone: (id) => {
         ws.send({ type: "speech_done", id });
+        armQuizPanelTimer();
         setMouth(false);
         setPhase(attentionOn ? "listening" : "idle");
         onSpeechEnded();
@@ -155,6 +198,7 @@ function handleSay(msg) {
       },
       onError: (id, message) => {
         ws.send({ type: "speech_error", id, message });
+        armQuizPanelTimer();
         setMouth(false);
         setPhase(attentionOn ? "listening" : "idle");
         onSpeechEnded();
@@ -240,6 +284,9 @@ function handleMessage(msg) {
       break;
     case "stop":
       handleStop();
+      break;
+    case "quiz_clear":
+      hideQuizPanel();
       break;
     case "listening":
       listeningEnabled = !!msg.enabled;

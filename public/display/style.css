@@ -144,3 +144,69 @@ html, body {
 @media (max-width: 600px) {
   .avatar { width: min(96vw, 66vh); height: min(96vw, 66vh); }
 }
+
+/* ---------- ตัวเลือกของเกมตอบคำถาม ---------- */
+.quiz-panel {
+  position: fixed;
+  right: 3vw;
+  top: 44vh;
+  transform: translateY(-50%);
+  width: 38vw;
+  padding: 2.4vh 2vw;
+  border-radius: 24px;
+  background: rgba(255, 255, 255, 0.96);
+  color: #14233a;
+  z-index: 10;
+}
+.quiz-panel-question {
+  margin: 0 0 2vh;
+  font-size: clamp(1.1rem, 2vw, 2.2rem);
+  font-weight: 700;
+  line-height: 1.45;
+}
+.quiz-panel-choices {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 1.4vh;
+}
+.quiz-panel-choices li {
+  display: flex;
+  align-items: center;
+  gap: 1vw;
+  padding: 1.1vh 1vw;
+  border-radius: 16px;
+  background: #e6f0fb;
+  font-size: clamp(1.1rem, 2vw, 2.2rem);
+  line-height: 1.35;
+}
+.quiz-choice-no {
+  flex: none;
+  width: 1.9em;
+  height: 1.9em;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #e8792b;
+  color: #fff;
+  font-weight: 700;
+}
+.quiz-panel-tip {
+  margin: 1.8vh 0 0;
+  font-size: clamp(0.9rem, 1.3vw, 1.4rem);
+  color: #4a5b73;
+}
+/* เลื่อนน้องบอทไปทางซ้าย ให้ตัวเลือกไม่ทับ */
+#avatar, #glow { transition: transform 0.4s ease, opacity 0.3s ease; }
+.quiz-on #avatar, .quiz-on #glow { transform: translateX(-22vw); }
+
+/* จอแนวตั้ง/เกือบจัตุรัส: ตัวเลือกอยู่ครึ่งล่าง */
+@media (max-aspect-ratio: 5 / 4) {
+  .quiz-panel { left: 5vw; right: 5vw; width: auto; top: auto; bottom: 4vh; transform: none; }
+  .quiz-on #avatar, .quiz-on #glow { transform: translateY(-14vh) scale(0.7); }
+  .quiz-on .subtitle { visibility: hidden; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #avatar, #glow { transition: none; }
+}

@@ -52,8 +52,21 @@ _DECIMAL = re.compile(r"(\d+)\.(\d+)")
 _NUMBER = re.compile(r"\d+")
 
 
+# ชื่อเฉพาะภาษาอังกฤษ → คำอ่าน (โมเดลเสียงอ่านภาษาอังกฤษไม่ค่อยถูก)
+READINGS = {
+    "Aerofogponics": "แอโรฟ็อกโพนิกส์",
+    "Blue Beacon": "บลูบีคอน",
+    "OraHeal": "ออราฮีล",
+    "STEAM": "สตีม",
+    "GIS": "จีไอเอส",
+    "UV": "ยูวี",
+}
+_READING = re.compile(r"(?<![A-Za-z])(" + "|".join(map(re.escape, READINGS)) + r")(?![A-Za-z])", re.IGNORECASE)
+_READING_BY_LOWER = {k.lower(): v for k, v in READINGS.items()}
+
+
 def normalize(text: str) -> str:
-    t = str(text or "").strip()
+    t = _READING.sub(lambda m: _READING_BY_LOWER[m.group(1).lower()], str(text or "").strip())
     if not t:
         return t
     t = _PHONE.sub(lambda m: " " + read_digits(m.group(0)) + " ", t)
