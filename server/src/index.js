@@ -8,6 +8,8 @@ import path from "node:path";
 
 import config from "./config.js";
 import { phrases as quizPhrases } from "./quiz.js";
+import { phrases as guardPhrases } from "./guard.js";
+import { phrases as quickPhrases } from "./quick.js";
 import { createHub } from "./ws-hub.js";
 import {
   loadSettings,
@@ -240,7 +242,7 @@ setTimeout(() => {
   for (const { name } of listScripts()) {
     for (const entry of readScript(name)?.entries || []) texts.push(...(entry.answers || []));
   }
-  texts.push(...quizPhrases(settings));
+  texts.push(...quickPhrases(), ...guardPhrases(), ...quizPhrases(settings));
   warmUpTts(texts.filter((t) => typeof t === "string" && t.trim())).catch(() => {});
 }, 1000);
 

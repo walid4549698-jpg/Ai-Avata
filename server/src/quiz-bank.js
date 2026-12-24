@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import config from "./config.js";
 import { normalizeAnswer } from "./quiz-rules.js";
+import { sound, soundDiff, coreAnswer } from "./thai-sound.js";
 
 const isText = (v) => typeof v === "string" && v.trim().length > 0;
 
@@ -12,6 +13,7 @@ export function questionProblem(q) {
   if (!Array.isArray(q.choices) || q.choices.length < 2 || q.choices.length > 4 || !q.choices.every(isText)) return "ต้องมีตัวเลือก 2-4 ข้อ";
   if (!Number.isInteger(q.answer) || q.answer < 1 || q.answer > q.choices.length) return "เฉลยต้องเป็นเลขข้อ";
   if (q.accept !== undefined && (!Array.isArray(q.accept) || !q.accept.every(isText))) return "accept ต้องเป็นรายการข้อความ";
+  if (q.reject !== undefined && (!Array.isArray(q.reject) || !q.reject.every(isText))) return "reject ต้องเป็นรายการข้อความ";
   // ตัวเลือกที่ซ้อนกัน (เช่น "ใบ" กับ "ใบบัวบก") จะตรวจคำตอบที่พูดมาไม่ได้
   const right = [q.choices[q.answer - 1], ...(q.accept || [])].map(normalizeAnswer);
   const wrong = q.choices.filter((_, i) => i !== q.answer - 1).map(normalizeAnswer);
@@ -50,7 +52,7 @@ export function loadBank() {
         continue;
       }
       ids.add(q.id);
-      out.push({ ...q, accept: q.accept || [], explain: q.explain || "", project: q.project || f });
+      out.push({ ...q, accept: q.accept || [], reject: q.reject || [], explain: q.explain || "", project: q.project || f });
     }
   }
   const msg = problems.join(" | ");
@@ -74,23 +76,82 @@ const NUM = "(1|2|3|4|หนึ่ง|นึง|แรก|สอง|สาม|�
 const NAMED_RE = new RegExp(`(?:ข้อ|ขอ|เบอร์|หมายเลข|ตัวเลือก|อัน)(?:ที่)?${NUM}(?!มิติ)`, "g");
 const BARE_RE = new RegExp(`^(?:ที่)?${NUM}$`);
 
-/** ผู้เล่นเลือกข้อไหน (1..n) — null = ฟังไม่ออกว่าเลือกข้อไหน */
-export function pickedChoice(text, q) {
+const NOT_THIS_RE = new RegExp(`(?:ไม่ใช่|ไม่เอา|ไม่เลือก|ไม่ตอบ)(?:ข้อ|เบอร์|หมายเลข)(?:ที่)?${NUM}`, "g");
+const RUN_RE = new RegExp(`^(?:ตอบ|เอา|เลือก)?(?:ข้อ|เบอร์|หมายเลข)?(?:ที่)?${NUM}(?:(?:และ|กับ|หรือ|ข้อ|เบอร์|หมายเลข|ที่)*${NUM})+$`);
+const CHANGED_RE = /เอ้ย|เอ๊ย|ไม่สิ|ไม่ใช่|เปลี่ยน|ดีกว่า|ไม่ๆ|ไม่เอา/; // เปลี่ยนใจ ใช้ข้อที่พูดหลังสุด
+
+/** เหวี่ยงแห พูดหลายข้อหรือทุกข้อพร้อมกัน เช่น "ข้อหนึ่งข้อสองข้อสาม" */
+export function pickedMany(text, q) {
   const t = normalizeAnswer(text);
+  if (CHANGED_RE.test(t)) return false;
+  if (/ทุกข้อ|ถูกหมด|ทั้งหมด|ทั้งสามข้อ|ข้อไหนก็ได้/.test(t)) return true;
+  if (RUN_RE.test(t) || new Set([...t.matchAll(NAMED_RE)].map((m) => NUMBER[m[1]])).size > 1) return true;
+  return q.choices.filter((c) => t.includes(normalizeAnswer(c))).length > 1;
+}
+
+/** พูดหมายเลขข้อที่ไม่มีในตัวเลือก เช่น "ข้อ 4" */
+export function outOfRange(text, q) {
+  return pickedChoice(text, q) === null && /(?:ข้อ|เบอร์|หมายเลข|ตัวเลือก)(?:ที่)?(?:\d|หนึ่ง|สอง|สาม|สี่|ห้า|หก|เจ็ด|แปด|เก้า|สิบ)/.test(normalizeAnswer(text));
+}
+
+// "ข้อ 2" ที่ถอดเสียงเพี้ยน เช่น "ขอสอง" "ค้อซอง" "ข้อสาน" (เทียบเสียงทั้งประโยค)
+const HEARD_NUMBER = [[/^(?:1|นืง|นีง|แลค)$/, 1], [/^(?:2|สอง|สอน|ทู)$/, 2], [/^(?:3|สาม|สาน|สาล|ทลี)$/, 3], [/^(?:4|สี)$/, 4]];
+const HEARD_NAMED_RE = /^(?:คอ|กอ|โค|เบอ|เบอล|มายเลค|นามเบอ)(?:ที|ทู(?=.))?(.+)$/;
+function heardNumber(text) {
+  const m = HEARD_NAMED_RE.exec(sound(coreAnswer(text)));
+  return m ? HEARD_NUMBER.find(([re]) => re.test(m[1]))?.[1] ?? null : null;
+}
+
+/** คำที่รู้แน่ว่าผิดแต่เสียงคล้ายเฉลย เช่น "ออนไลน์" กับ "ออฟไลน์" */
+export function isKnownWrong(text, q) {
+  const t = normalizeAnswer(text);
+  return (q.reject || []).some((r) => t.includes(normalizeAnswer(r)));
+}
+
+/** เสียงใกล้ตัวเลือกไหนที่สุด — ใกล้หลายข้อเท่ากัน = null */
+function nearestChoice(text, q) {
+  if (normalizeAnswer(text).includes("ไม่ใช่")) return null;
+  const near = q.choices
+    .map((c, i) => {
+      const diffs = (i === q.answer - 1 ? [c, ...q.accept] : [c]).map((a) => soundDiff(text, a)).filter((d) => d !== null);
+      return { n: i + 1, diff: diffs.length ? Math.min(...diffs) : null };
+    })
+    .filter((x) => x.diff !== null)
+    .sort((a, b) => a.diff - b.diff);
+  if (!near.length || (near.length > 1 && near[1].diff - near[0].diff < 0.1)) return null;
+  return near[0].n;
+}
+
+/**
+ * ผู้เล่นเลือกข้อไหน (1..n) — null = ฟังไม่ออกว่าเลือกข้อไหน
+ * exact = รับเฉพาะที่ตรงตัวสะกด (ไม่เทียบเสียง)
+ */
+export function pickedChoice(text, q, { exact = false } = {}) {
+  const full = normalizeAnswer(text).replace(/[๐-๙]/g, (d) => "๐๑๒๓๔๕๖๗๘๙".indexOf(d));
+  const t = full.replace(NOT_THIS_RE, "");
+  if (full && !t) return null; // "ไม่ใช่ข้อหนึ่ง" ไม่ได้เลือกข้อไหน
+  if (pickedMany(text, q)) return null;
   const toIndex = (word) => (word === "สุดท้าย" ? q.choices.length : NUMBER[word]);
   const valid = (n) => (n >= 1 && n <= q.choices.length ? n : null);
   const named = [...t.matchAll(NAMED_RE)].at(-1); // "ไม่ใช่ข้อ 1 ข้อ 2" → ข้อหลังสุด
   if (named) return valid(toIndex(named[1]));
+  const says = (a) => t.replaceAll(`ไม่ใช่${a}`, "").includes(a); // "ไม่ใช่กานพลู" ไม่ใช่การเลือกกานพลู
   const hits = q.choices
-    .map((c, i) => (i === q.answer - 1 ? [c, ...q.accept] : [c]).some((a) => t.includes(normalizeAnswer(a))) ? i + 1 : 0)
+    .map((c, i) => (i === q.answer - 1 ? [c, ...q.accept] : [c]).some((a) => says(normalizeAnswer(a))) ? i + 1 : 0)
     .filter(Boolean);
   if (hits.length === 1) return hits[0];
   if (hits.length > 1) return null;
   const bare = BARE_RE.exec(t);
   if (bare) return valid(toIndex(bare[1]));
+  if (isKnownWrong(text, q)) return null;
   // พูดคำตอบมาแค่บางส่วน เช่น "ดาวเทียม" — นับเมื่อตรงกับตัวเลือกเดียว
-  const partial = t.length >= 4 ? q.choices.map((c, i) => (normalizeAnswer(c).includes(t) ? i + 1 : 0)).filter(Boolean) : [];
-  return partial.length === 1 ? partial[0] : null;
+  const core = coreAnswer(text);
+  const partial = core.length >= 4 ? q.choices.map((c, i) => (normalizeAnswer(c).includes(core) ? i + 1 : 0)).filter(Boolean) : [];
+  if (partial.length === 1) return partial[0];
+  if (exact) return null;
+  const heard = heardNumber(text);
+  if (heard) return valid(heard);
+  return nearestChoice(text, q);
 }
 
-export default { loadBank, questionProblem, spokenChoices, spokenAnswer, pickedChoice };
+export default { loadBank, questionProblem, spokenChoices, spokenAnswer, pickedChoice, isKnownWrong, outOfRange, pickedMany };

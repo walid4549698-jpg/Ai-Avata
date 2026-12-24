@@ -1234,7 +1234,7 @@ async function runServer() {
       ? ips.map((ip) => `      ${ip.address}${s.port === 8080 ? "" : ":" + s.port}   (${ip.name})`)
       : ["      (ไม่พบสายแลน/Wi-Fi — ต่อเครือข่ายก่อน)"]),
     "",
-    `แผงผู้ควบคุม:        http://localhost:${s.port}/operator`,
+    `หน้าควบคุม:          ดับเบิลคลิก เปิดหน้าควบคุม.bat  (หรือ http://localhost:${s.port}/operator)`,
     `แก้สคริปต์/ความรู้:  http://localhost:${s.port}/editor`,
   ]);
   line("  ถ้า Windows เด้งถามเรื่อง Firewall ให้ติ๊กทั้ง Private และ Public แล้วกด Allow");

@@ -1,10 +1,13 @@
 // เกมตอบคำถามชิงรางวัล — ถามจากคลังที่เตรียมไว้ (data/quiz/*.json มีตัวเลือก)
 // ถ้ายังไม่มีคลัง เอไอตั้งคำถามเองจากไฟล์ความรู้ (data/knowledge/*.md) แล้วตรวจคำตอบ
-// เริ่มเมื่อมีคนพูดขอเล่น (คำใน quizStartWords) ระหว่างเกมยังคุยเรื่องอื่นได้ แล้วจะวนกลับมาถามข้อเดิม
+// เริ่มเมื่อมีคนพูดขอเล่น (คำใน quizStartWords) ระหว่างเกมยังคุยเรื่องอื่นได้ แล้วจะกลับมาถามข้อเดิม
+// ตอบสิ่งที่ไม่มีในตัวเลือก (เช่น "ลิโดเคน") = ตอบผิด เฉลยแล้วไปข้อถัดไป ไม่ใช่คำถามใหม่
+// ฟังไม่ออกว่าตอบอะไร ให้ตอบใหม่ได้ 1 ครั้ง แล้วเฉลยและไปข้อถัดไป (เกมต้องเดินต่อเสมอ)
 // ตอบถูกครบตามเกณฑ์ = ชนะ → แจ้งผู้ควบคุมให้นำรางวัลมาให้
 import { listKnowledge, readKnowledgeAnyExt, chunkText, isPersona } from "./store/knowledge.js";
 import { askJSON, sanitizeReply } from "./llm.js";
-import { loadBank, spokenChoices, spokenAnswer, pickedChoice } from "./quiz-bank.js";
+import { coreAnswer } from "./thai-sound.js";
+import { loadBank, spokenChoices, spokenAnswer, pickedChoice, pickedMany, isKnownWrong, outOfRange } from "./quiz-bank.js";
 import {
   quizRules,
   roundOutcome,
@@ -14,11 +17,20 @@ import {
   isStartRequest as matchesStartWords,
   isQuitText,
   isRepeatText,
+  isGiveUpText,
+  looksLikeQuestion,
+  isHesitation,
+  asksMeaning,
   QUIZ_DEFAULTS,
 } from "./quiz-rules.js";
 
 const IDLE_MS = 90 * 1000; // ไม่มีใครตอบนานเกินนี้ = เกมจบเอง (ผู้เล่นเดินไปแล้ว)
 const MIN_CHUNK_CHARS = 40;
+// ต่อคำถามหนึ่งข้อ
+const MAX_MISSES = 2; // ฟังไม่ออก ครบเท่านี้ = นับว่าไม่ถูก เฉลยแล้วไปต่อ
+const MAX_ASIDES = 2; // คุยเรื่องอื่นแล้วกลับมาถามข้อเดิม เกินนี้ = จบเกม
+const MAX_REPEATS = 3; // ขอฟังคำถามซ้ำ เกินนี้ = นับเหมือนฟังไม่ออก
+const SHORT_ANSWER = 30; // ข้อความสั้นไม่เกินกี่ตัวอักษร จึงถือว่าเป็นคำตอบ แม้เอไอจะบอกว่าไม่ใช่
 
 // ทดสอบแทนที่ได้ (ไม่ต้องมี LM Studio จริง)
 const deps = { askJSON, now: () => Date.now(), random: Math.random };
@@ -55,7 +67,9 @@ export function end(displayId) {
 /** จากข้อความที่ตัวถอดเสียงเดามาหลายแบบ เลือกแบบที่ตรงกับตัวเลือกของคำถามตอนนี้ (ไม่มี = null) */
 export function bestHeard(displayId, candidates) {
   const q = getGame(displayId)?.current;
-  return q?.bank ? candidates.find((t) => pickedChoice(t, q.bank)) || null : null;
+  if (!q?.bank) return null;
+  // ตรงตัวสะกดก่อน แล้วค่อยเทียบเสียง
+  return candidates.find((t) => pickedChoice(t, q.bank, { exact: true })) || candidates.find((t) => pickedChoice(t, q.bank)) || null;
 }
 
 export function status(displayId) {
@@ -184,28 +198,65 @@ const JUDGE_PROMPT =
   "- chat = ถามหรือคุยเรื่องอื่นที่ไม่ใช่คำตอบของคำถามนี้\n" +
   "correct = true เฉพาะเมื่อ kind เป็น answer และความหมายตรงกับคำตอบที่ถูกต้อง (คำพ้องหรือเสียงใกล้เคียงถือว่าถูก) นอกนั้น false";
 
-/** คืน { kind, correct } */
-async function judge(q, text) {
+// คำถามที่มีตัวเลือก: ให้เอไอบอกว่าผู้เล่นหมายถึงข้อไหน (ไม่บอกเฉลย จะได้ไม่เอนเอียง)
+const CHOICE_SCHEMA = {
+  type: "object",
+  properties: { kind: { type: "string", enum: ["answer", "chat", "noise"] }, choice: { type: "integer" } },
+  required: ["kind", "choice"],
+  additionalProperties: false,
+};
+
+const CHOICE_PROMPT =
+  "คุณเป็นกรรมการเกมตอบคำถาม น้องบอทเพิ่งถามคำถามไป ข้อความของผู้เล่นคือสิ่งที่พูดต่อจากคำถามนั้น มาจากระบบถอดเสียงพูด อาจสะกดผิดหรือเพี้ยนเสียง\n" +
+  "kind:\n" +
+  "- answer = ผู้เล่นตอบคำถาม ไม่ว่าถูกหรือผิด และไม่จำเป็นต้องมีในตัวเลือก ชื่อสิ่งของ อาหาร ยา คน สถานที่ คำทับศัพท์ หรือคำสั้น ๆ คำเดียว ให้ถือว่าเป็นคำตอบเสมอ เช่น ถามว่าสมุนไพรใดทำให้ชา ตอบว่า ลิโดเคน\n" +
+  "- chat = ผู้เล่นถามคำถามใหม่ หรือชวนคุยเรื่องอื่นเป็นประโยค เช่น ห้องน้ำอยู่ไหน\n" +
+  "- noise = อ่านแล้วไม่เป็นคำที่มีความหมายเลย หรือเป็นเสียงคนอื่นคุยกัน\n" +
+  "choice = หมายเลขตัวเลือกที่ผู้เล่นพูดถึง เมื่อเป็นคำเดียวกันที่สะกดต่างหรือเสียงเพี้ยน หรือความหมายเดียวกัน\n" +
+  "choice = 0 ถ้าผู้เล่นพูดถึงสิ่งอื่นที่ไม่มีในตัวเลือก ห้ามเลือกข้อที่ใกล้เคียงที่สุดให้";
+
+/** คืน { kind: answer|chat|repeat|quit|unclear, correct, gaveUp? } — unclear = มีตัวเลือกแต่ฟังไม่ออกว่าตอบอะไร */
+async function judge(q, text, aside) {
   if (isQuitText(text)) return { kind: "quit", correct: false };
   if (q.bank) {
     const n = pickedChoice(text, q.bank);
     if (n) return { kind: "answer", correct: n === q.answerNo };
-    if (isRepeatText(text)) return { kind: "repeat", correct: false };
   } else if (quickMatch(text, [q.answer, ...q.accept])) return { kind: "answer", correct: true };
-  if (isRepeatText(text)) return { kind: "repeat", correct: false };
+  if (q.bank && pickedMany(text, q.bank)) return { kind: "unclear", correct: false, many: true };
+  if (isRepeatText(text) || matchesStartWords(text)) return { kind: "repeat", correct: false };
+  if (isGiveUpText(text)) return { kind: "answer", correct: false, gaveUp: true };
+  if (q.bank && isKnownWrong(text, q.bank)) return { kind: "answer", correct: false };
+  if (aside) return { kind: "chat", correct: false }; // ด่าน guard.js มีคำตอบให้แล้ว (ด่า ลามก ฯลฯ) ไม่นับเป็นคำตอบของเกม
+  if (q.bank && (outOfRange(text, q.bank) || isHesitation(text))) return { kind: "unclear", correct: false };
+  if (q.bank && asksMeaning(text)) return { kind: "chat", correct: false };
   const r = await deps.askJSON({
-    systemPrompt: JUDGE_PROMPT,
-    userText: `คำถาม: ${q.question}${q.bank ? `\nตัวเลือก: ${spokenChoices(q.bank)}` : ""}\nคำตอบที่ถูกต้อง: ${q.answer}${q.accept.length ? `\nคำตอบที่ยอมรับ: ${q.accept.join(", ")}` : ""}\nข้อความของผู้เล่น: ${text}`,
-    name: "quiz_judge",
-    schema: JUDGE_SCHEMA,
+    systemPrompt: q.bank ? CHOICE_PROMPT : JUDGE_PROMPT,
+    userText: q.bank
+      ? `คำถาม: ${q.question}\nตัวเลือก:\n${q.bank.choices.map((c, i) => `${i + 1}. ${c}`).join("\n")}\nข้อความของผู้เล่น: ${text}`
+      : `คำถาม: ${q.question}\nคำตอบที่ถูกต้อง: ${q.answer}${q.accept.length ? `\nคำตอบที่ยอมรับ: ${q.accept.join(", ")}` : ""}\nข้อความของผู้เล่น: ${text}`,
+    name: q.bank ? "quiz_choice" : "quiz_judge",
+    schema: q.bank ? CHOICE_SCHEMA : JUDGE_SCHEMA,
     temperature: 0,
     maxTokens: 800, // โมเดลที่คิดก่อนตอบ (เช่น Gemma) ใช้ราว 400 โทเคนก่อนเริ่มตอบ
   });
-  // มีตัวเลือกแต่ฟังไม่ออกและเอไอช่วยตัดสินไม่ได้ — ถามซ้ำ ไม่ตัดสินว่าผิด
-  if (!r.ok && q.bank) return { kind: "repeat", correct: false };
-  if (!r.ok) return { kind: "answer", correct: false }; // ตรวจด้วย AI ไม่ได้ — ถือว่าตอบไม่ตรง
-  const kind = ["answer", "chat", "repeat", "quit"].includes(r.data.kind) ? r.data.kind : "answer";
-  return { kind, correct: kind === "answer" && r.data.correct === true };
+  const missed = { kind: q.bank ? "unclear" : "answer", correct: false };
+  if (!r.ok) return missed; // ตรวจด้วยเอไอไม่ได้
+  if (q.bank) return bankVerdict(q, text, r.data);
+  if (r.data.kind === "answer" && r.data.correct === true) return { kind: "answer", correct: true };
+  if (r.data.kind === "chat" && looksLikeQuestion(text)) return { kind: "chat", correct: false };
+  if (r.data.kind === "quit") return { kind: "quit", correct: false };
+  return missed;
+}
+
+/** แปลผลจากเอไอของคำถามที่มีตัวเลือก — ตรงข้อไหนเกมเทียบเฉลยเอง */
+function bankVerdict(q, text, { kind, choice }) {
+  const asking = looksLikeQuestion(text);
+  if (kind === "answer" && choice >= 1 && choice <= q.bank.choices.length) return { kind: "answer", correct: choice === q.answerNo };
+  // เอไอมักมองคำตอบนอกตัวเลือก (เช่น "ลิโดเคน") เป็นการคุยเรื่องอื่น — เชื่อเฉพาะเมื่อเป็นประโยคคำถามจริง
+  if (kind === "chat" && asking) return { kind: "chat", correct: false };
+  // ตอบสิ่งที่ไม่มีในตัวเลือก = ตอบผิด (โมเดลเล็กชอบบอกว่าคำปกติอย่าง "ยาสีฟัน" ฟังไม่รู้เรื่อง จึงไม่เชื่อเมื่อเป็นข้อความสั้น)
+  if (!asking && (kind === "answer" || coreAnswer(text).length <= SHORT_ANSWER)) return { kind: "answer", correct: false };
+  return { kind: "unclear", correct: false };
 }
 
 // ---------------------------------------------------------------------------
@@ -238,7 +289,7 @@ export function phrases(settings) {
   if (!bank.length) return [];
   const { total } = quizRules(settings);
   return [
-    introText(settings, true), "ข้อแรกครับ", CORRECT_TEXT, WRONG_TEXT,
+    introText(settings, true), "ข้อแรกครับ", CORRECT_TEXT, WRONG_TEXT, RETRY_TEXT, ONE_ONLY_TEXT, MISSED_TEXT, GAVE_UP_TEXT, REPEAT_TEXT, BACK_TEXT,
     ...Array.from({ length: total - 1 }, (_, i) => nextText(i + 2)),
     ...bank.flatMap((q) => [q.question, spokenChoices(q), spokenAnswer(q)]),
   ];
@@ -246,12 +297,18 @@ export function phrases(settings) {
 
 const CORRECT_TEXT = "ถูกต้องครับ เก่งมาก";
 const WRONG_TEXT = "ยังไม่ถูกครับ";
+const RETRY_TEXT = "น้องบอทยังฟังไม่ออกว่าข้อไหนครับ ลองพูดเลขข้ออีกครั้งนะครับ";
+const ONE_ONLY_TEXT = "เลือกได้ข้อเดียวนะครับ";
+const MISSED_TEXT = "ยังฟังไม่ออกครับ ขอเฉลยข้อนี้เลยนะครับ";
+const GAVE_UP_TEXT = "ไม่เป็นไรครับ";
+const REPEAT_TEXT = "คำถามคือ";
+const BACK_TEXT = "กลับมาที่คำถามนะครับ";
 const nextText = (n) => `ข้อที่ ${n} ครับ`;
 const introText = (settings, withChoices) =>
   `ได้เลยครับ มาเล่นเกมตอบคำถามกัน ${describeRules(settings)}${withChoices ? " ตอบเป็นหมายเลขข้อหรือพูดคำตอบก็ได้ครับ" : ""}`;
-const feedbackSegments = (q, correct) =>
+const feedbackSegments = (q, correct, wrongText = WRONG_TEXT) =>
   q.bank
-    ? [correct ? CORRECT_TEXT : WRONG_TEXT, spokenAnswer(q.bank)]
+    ? [correct ? CORRECT_TEXT : wrongText, spokenAnswer(q.bank)]
     : [correct ? `ถูกต้องครับ คำตอบคือ ${q.answer}` : `ยังไม่ถูกครับ คำตอบที่ถูกคือ ${q.answer}`];
 
 /**
@@ -275,34 +332,46 @@ export async function start(displayId, settings) {
 /**
  * รับข้อความของผู้เล่นระหว่างเกม
  * @param {(text:string)=>Promise<string>} answerChat ตอบเรื่องอื่นแบบปกติ (ใช้เมื่อผู้เล่นคุยเรื่องอื่น)
- * @returns {Promise<{reply, emotion, outcome:"correct"|"wrong"|"chat"|"repeat"|"quit"|"win"|"lose"|"error", correct?, total?, need?}>}
+ * @param {string} aside คำตอบจากด่านกันเกรียน (มี = ข้อความนี้ไม่ใช่คำตอบของเกม)
+ * @returns {Promise<{reply, emotion, outcome:"correct"|"wrong"|"unclear"|"chat"|"repeat"|"quit"|"win"|"lose"|"error", correct?, total?, need?}>}
  */
-export async function handle(displayId, text, settings, { answerChat } = {}) {
+export async function handle(displayId, text, settings, { answerChat, aside } = {}) {
   const game = getGame(displayId);
   if (!game || !game.current) return null;
   game.lastAt = deps.now();
   const q = game.current;
-  const verdict = await judge(q, text);
+  const verdict = await judge(q, text, aside);
   game.lastAt = deps.now();
 
   if (verdict.kind === "quit") {
     games.delete(displayId);
     return { reply: `ได้เลยครับ จบเกมแล้ว คำตอบข้อนี้คือ ${q.answer} ไว้มาเล่นใหม่นะครับ`, emotion: "neutral", outcome: "quit" };
   }
+  if (verdict.kind === "repeat" && (q.repeats = (q.repeats || 0) + 1) > MAX_REPEATS) verdict.kind = "unclear";
   if (verdict.kind === "repeat") {
-    return turnResult([q.bank ? "คำถามคือ" : `คำถามคือ ${q.question}`, ...(q.bank ? askSegments(q) : [])], q, { emotion: "neutral", outcome: "repeat" });
+    return turnResult([q.bank ? REPEAT_TEXT : `คำถามคือ ${q.question}`, ...(q.bank ? askSegments(q) : [])], q, { emotion: "neutral", outcome: "repeat" });
   }
   if (verdict.kind === "chat") {
-    const other = answerChat ? await answerChat(text) : "";
+    const other = aside || !answerChat ? aside || "" : await answerChat(text);
     game.lastAt = deps.now();
-    return turnResult([other, "กลับมาที่คำถามนะครับ", ...askSegments(q)], q, { emotion: "neutral", outcome: "chat" });
+    q.asides = (q.asides || 0) + 1;
+    if (q.asides > MAX_ASIDES) {
+      games.delete(displayId);
+      return turnResult([other, "ขอพักเกมไว้ก่อนนะครับ อยากเล่นต่อพูดว่าเล่นเกมได้เลยครับ"], null, { emotion: "neutral", outcome: "quit" });
+    }
+    return turnResult([other, BACK_TEXT, ...askSegments(q)], q, { emotion: "neutral", outcome: "chat" });
   }
 
-  // ตอบแล้ว (ถูกหรือผิด)
+  if (verdict.kind === "unclear") {
+    q.misses = (q.misses || 0) + 1;
+    if (q.bank && q.misses < MAX_MISSES) return turnResult([verdict.many ? ONE_ONLY_TEXT : RETRY_TEXT, spokenChoices(q.bank)], q, { emotion: "neutral", outcome: "unclear" });
+  }
+
+  // ตอบแล้ว (ถูกหรือผิด) หรือฟังไม่ออกครบจำนวนครั้ง
   game.asked += 1;
   if (verdict.correct) game.correct += 1;
   game.history.push({ question: q.question, answer: q.answer, said: text, correct: verdict.correct, project: q.project });
-  const feedback = feedbackSegments(q, verdict.correct);
+  const feedback = feedbackSegments(q, verdict.correct, verdict.gaveUp ? GAVE_UP_TEXT : verdict.kind === "unclear" ? MISSED_TEXT : WRONG_TEXT);
   const state = { correct: game.correct, asked: game.asked, total: game.total, need: game.need };
   const outcome = roundOutcome(state);
 

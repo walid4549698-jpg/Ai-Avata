@@ -38,7 +38,7 @@ export function sanitizeReply(text) {
   out = out.replace(/<think>[\s\S]*?<\/think>/gi, "");
   // <think> ที่ไม่มีแท็กปิด (คำตอบถูกตัดกลางความคิด) — ตัดทิ้งตั้งแต่ <think> ไปจนจบ
   out = out.replace(/<think>[\s\S]*$/i, "");
-  out = out.replace(/[*#]/g, "");
+  out = out.replace(/[*#\u200b-\u200f\u2060\ufeff]/g, ""); // รวมตัวอักษรที่มองไม่เห็น
   // รายการเป็นข้อ ๆ / ขึ้นบรรทัดใหม่ → ประโยคต่อเนื่อง (ใช้พูด ไม่ใช่อ่าน)
   out = out.replace(/^[ \t]*[-•][ \t]+/gm, "");
   out = out.replace(/\s+/g, " ");
@@ -48,7 +48,8 @@ export function sanitizeReply(text) {
     ""
   );
   out = out.trim();
-  if (out.length > 400) out = out.slice(0, 400);
+  // ยาวเกินไป (เช่นโดนขอให้เล่านิทานหนึ่งชั่วโมง) ตัดที่ประโยคสุดท้ายที่พูดจบ
+  if (out.length > 400) out = keepFinished(out.slice(0, 400)) || out.slice(0, 400);
   return out;
 }
 

@@ -154,6 +154,9 @@ function handleWsMessage(msg) {
     case "quiz":
       updateQuizStatus(msg);
       break;
+    case "care_alert":
+      showCareAlert(msg);
+      break;
     case "quiz_win":
       showQuizWinner(msg);
       break;
@@ -246,6 +249,7 @@ const KIND_LABEL = {
   error: "ผิดพลาด",
   memory_reset: "ล้างความจำ",
   quiz_win: "ผู้ชนะเกม",
+  care_alert: "ต้องไปดูแล",
 };
 
 // ---------- เกมตอบคำถาม ----------
@@ -263,6 +267,7 @@ const QUIZ_OUTCOME = {
   wrong: "ตอบผิด",
   chat: "คุยเรื่องอื่น",
   repeat: "ขอฟังคำถามซ้ำ",
+  unclear: "ฟังไม่ออกว่าตอบข้อไหน ให้ตอบใหม่",
   quit: "เลิกเล่น",
   win: "ชนะ",
   lose: "ไม่ได้รางวัล",
@@ -309,6 +314,18 @@ function showQuizWinner(msg) {
 
 document.getElementById("quiz-alert-done").addEventListener("click", () => {
   quizAlert.hidden = true;
+});
+
+/** มีคนพูดเรื่องด่วนกับน้องบอท (เจ็บ ถูกทำร้าย อยากทำร้ายตัวเอง ฯลฯ) */
+const careAlert = document.getElementById("care-alert");
+function showCareAlert(msg) {
+  const time = new Date(msg.at || Date.now()).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" });
+  document.getElementById("care-alert-text").textContent = `จอ ${msg.displayId} เวลา ${time}: ${msg.label} — ช่วยไปดูด้วย`;
+  careAlert.hidden = false;
+  beep();
+}
+document.getElementById("care-alert-done").addEventListener("click", () => {
+  careAlert.hidden = true;
 });
 
 document.getElementById("quiz-start-btn").addEventListener("click", () => {

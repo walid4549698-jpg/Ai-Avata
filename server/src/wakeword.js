@@ -54,6 +54,11 @@ function withSoundAlike(wakeWords) {
   return extra.length ? [...wakeWords, ...extra] : wakeWords;
 }
 
+// เสียงใกล้ "น้องบอท" แต่เป็นคำอื่นแน่ ๆ เช่น "น้องบอกว่า" "น้องบอย" "น้องปอ" (ตรวจเฉพาะตอนเทียบแบบใกล้เคียง)
+const NOT_WAKE = /(?:น้อง|ลอง|ของ|ต้อง)บอ(?:ก|ย|ม)|น้องปอ(?![ดตท])|ของบอ/;
+// พูดแค่คำพวกนี้นอกจากชื่อ = เรียกเฉย ๆ ยังไม่ได้ถาม
+const CALL_ONLY = /ๆ|เฮ้ย|เฮ้|เว้ย|โว้ย|วะ|ฮัลโหล|ฮัลโล|ไอ้|นี่|จ๋า|จ้า|จ้ะ|ครับ|คับ|ค่ะ|คะ|[\s.,!?ฯ]/g;
+
 /**
  * ตรวจว่าข้อความมีคำเรียกอยู่หรือไม่
  * @returns {{matched:false}|{matched:true, exact:boolean, score:number, bare:boolean, remainder:string}}
@@ -94,6 +99,7 @@ export function detectWakeWord(text, configuredWords, wakeMatch = 0.75) {
       }
     }
     if (!best || best.score < wakeMatch) return { matched: false };
+    if (NOT_WAKE.test(norm.slice(Math.max(0, best.idx - 2), best.idx + best.len + 1))) return { matched: false };
   }
 
   const startOrig = map[best.idx];
@@ -101,8 +107,11 @@ export function detectWakeWord(text, configuredWords, wakeMatch = 0.75) {
   const endOrig =
     endNormIdx < map.length ? map[endNormIdx] + 1 : text.length;
 
-  const remainder = (text.slice(0, startOrig) + text.slice(endOrig)).trim();
-  const bare = remainder.replace(/[\s.,!?ๆฯ]/g, "").length === 0;
+  let remainder = (text.slice(0, startOrig) + text.slice(endOrig)).trim();
+  // ตะโกนเรียกซ้ำ ๆ "น้องบอทน้องบอทน้องบอท" → ตัดชื่อออกให้หมด
+  const again = remainder ? detectWakeWord(remainder, configuredWords, 1) : null;
+  if (again?.matched && again.exact) remainder = again.remainder;
+  const bare = remainder.replace(CALL_ONLY, "").length === 0;
 
   return {
     matched: true,

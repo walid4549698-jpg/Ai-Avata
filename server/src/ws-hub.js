@@ -7,6 +7,7 @@ import * as presenceMod from "./presence.js";
 import * as memory from "./memory.js";
 import * as brain from "./brain.js";
 import * as quiz from "./quiz.js";
+import * as guard from "./guard.js";
 import { readScript } from "./store/scripts.js";
 import { saveSettings, validatePartialSettings, EMOTIONS } from "./store/settings.js";
 import { logEvent } from "./logger.js";
@@ -15,6 +16,7 @@ import { audioFor } from "./tts.js";
 const MAX_TEXT_BYTES = 64 * 1024;
 const MAX_FRAME_BYTES = 64 * 1024;
 const MAX_USER_TEXT_CHARS = 500;
+const ALERT_GAP_MS = 60 * 1000; // เรื่องเดิมจากจอเดิมไม่แจ้งผู้ควบคุมซ้ำถี่กว่านี้ (กันคนแกล้งพูดรัว)
 const VALID_DISPLAY_STATES = ["connecting", "idle", "listening", "thinking", "speaking", "error"];
 
 function needsPresence(mode) {
@@ -161,8 +163,16 @@ export function createHub({ getSettings, setSettings }) {
 
     try {
       // เกมตอบคำถาม: กำลังเล่นอยู่ หรือผู้เล่นขอเริ่มเกม
-      if (quiz.isActive(doc.displayId) || quiz.isStartRequest(text, s)) {
-        await handleQuiz(doc, id, text, s);
+      const playing = quiz.isActive(doc.displayId);
+      const starting = !playing && quiz.isStartRequest(text, s);
+      // คำตอบที่ตรงตัวเลือก (เช่น "ไฟไหม้") และคำขอเริ่มเกม ไม่ต้องผ่านด่านกันเกรียน
+      const g = starting || quiz.bestHeard(doc.displayId, [text]) ? null : guard.check(text, { game: s.quizEnabled !== false, playing });
+      if (g && (g.urgent || !playing)) {
+        sayGuard(doc, id, text, g);
+        return;
+      }
+      if (playing || starting) {
+        await handleQuiz(doc, id, text, s, g?.reply);
         return;
       }
       const history = memory.recall(doc.displayId, text, s, { calledByName });
@@ -188,10 +198,12 @@ export function createHub({ getSettings, setSettings }) {
         at: Date.now(),
       });
       broadcastOperators("retrieval", { displayId: doc.displayId, id, ...result.retrieval });
+      const worried = result.source === "rag" && guard.soundsWorried(result.reply);
+      if (worried) careAlert(doc, "worried", "น้องบอทได้ยินเรื่องที่น่าเป็นห่วง");
       logEvent({
         displayId: doc.displayId,
         kind: "say",
-        text,
+        text: worried ? "(เรื่องที่น่าเป็นห่วง)" : text, // เรื่องที่เด็กเล่าไม่เก็บลงไฟล์
         reply: result.reply,
         source: result.source,
       });
@@ -203,6 +215,26 @@ export function createHub({ getSettings, setSettings }) {
         }
       }
     }
+  }
+
+  /** ตอบด้วยประโยคที่เขียนไว้ (ด่า ลามก เรื่องอันตราย ฯลฯ) — เรื่องด่วนแจ้งผู้ควบคุมให้ไปดูแลด้วย */
+  function sayGuard(doc, id, text, g) {
+    if (g.urgent && quiz.end(doc.displayId)) broadcastQuiz(doc.displayId, "stopped"); // เรื่องด่วนสำคัญกว่าเกม
+    send(doc.ws, "say", { id, reply: g.reply, subtitle: g.subtitle, emotion: g.emotion, source: "guard", audio: audioFor(g.reply) });
+    broadcastOperators("event", { displayId: doc.displayId, kind: "say", text: g.subtitle, emotion: g.emotion, source: `guard:${g.kind}`, at: Date.now() });
+    // เรื่องที่เด็กเล่าให้ฟังไม่เก็บลงไฟล์ บันทึกแค่หมวด
+    logEvent({ displayId: doc.displayId, kind: "guard", text: g.urgent ? `(${g.label})` : text, reply: g.subtitle, source: `guard:${g.kind}` });
+    if (g.urgent) careAlert(doc, g.kind, g.label);
+  }
+
+  /** แจ้งแผงผู้ควบคุมและหน้าต่างเปิดระบบ ให้คนไปดูแล */
+  function careAlert(doc, kind, label) {
+    const alerts = (doc.alerts ??= {});
+    if (Date.now() - (alerts[kind] ?? 0) < ALERT_GAP_MS) return;
+    alerts[kind] = Date.now();
+    broadcastOperators("event", { displayId: doc.displayId, kind: "care_alert", text: `${label} — ช่วยไปดูที่จอนี้ด้วย`, at: Date.now() });
+    broadcastOperators("care_alert", { displayId: doc.displayId, label, at: Date.now() });
+    console.log(`\x07\n  [แจ้งเตือน] *** จอ ${doc.displayId}: ${label} — ช่วยไปดูด้วย ***\n`);
   }
 
   function broadcastQuiz(displayId, outcome) {
@@ -225,10 +257,20 @@ export function createHub({ getSettings, setSettings }) {
    * หนึ่งตาของเกมตอบคำถาม (เริ่มเกม หรือรับคำตอบ)
    * ไม่ยกเลิกกลางคันแม้มีข้อความใหม่เข้ามา — ไม่อย่างนั้นเกมจะเดินไปข้อถัดไปโดยที่ผู้เล่นไม่ได้ยินคำถาม
    */
-  async function handleQuiz(doc, id, text, s) {
+  async function handleQuiz(doc, id, text, s, aside) {
+    if (doc.quizBusy) return; // พูดรัวซ้อนกันระหว่างตรวจคำตอบ — ไม่นับเป็นคำตอบของสองข้อ
+    doc.quizBusy = true;
+    try {
+      await playQuizTurn(doc, id, text, s, aside);
+    } finally {
+      doc.quizBusy = false;
+    }
+  }
+
+  async function playQuizTurn(doc, id, text, s, aside) {
     const answerChat = async (t) => (await brain.answerQuestion({ text: t, settings: s })).reply;
     const result = quiz.isActive(doc.displayId)
-      ? await quiz.handle(doc.displayId, text, s, { answerChat })
+      ? await quiz.handle(doc.displayId, text, s, { answerChat, aside })
       : await quiz.start(doc.displayId, s);
     if (!result) return;
     send(doc.ws, "say", { id, reply: result.reply, emotion: result.emotion, source: "quiz", subtitle: result.subtitle, quiz: result.panel, audio: audioFor(result.segments ?? result.reply) });
