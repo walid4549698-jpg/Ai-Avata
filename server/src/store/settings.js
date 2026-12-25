@@ -20,15 +20,15 @@ export const DEFAULT_SETTINGS = {
   presenceOnSec: 1,
   presenceOffSec: 5,
   presenceGreet: true,
-  wakeWords: ["น้องบอท", "น้องบอด", "น้องบอส", "น้องบ็อท"],
+  wakeWords: ["ชลจิ"], // แบบที่ถอดเสียงเพี้ยน (ชนจิ ชลจี chonji ...) wakeword.js รู้จักเอง
   wakeMatch: 0.75,
   wakeAck: "ครับ ว่ายังไงครับ",
-  idleHint: "เรียก 'น้องบอท' แล้วถามได้เลยครับ",
+  idleHint: "เรียก 'ชลจิ' แล้วถามได้เลยครับ",
   temperature: 0.6,
   voiceName: "",
   rate: 1,
   pitch: 1,
-  greeting: "สวัสดีครับ มีอะไรให้น้องบอทช่วยไหมครับ",
+  greeting: "สวัสดีครับ มีอะไรให้ชลจิช่วยไหมครับ",
   greetingEmotion: "happy",
   // เกมตอบคำถามชิงรางวัล (ดู quiz.js)
   ...QUIZ_DEFAULTS,
@@ -137,11 +137,29 @@ export function loadSettings() {
     loaded = {};
   }
   // ไฟล์จากรุ่นเก่า (ยังมีช่วงถามต่อโดยไม่เรียกชื่อ): ช่องนั้นเลิกใช้แล้ว และเวลาจำเดิม 25 วินาทีเปลี่ยนเป็นค่าใหม่
+  if (typeof loaded !== "object" || Array.isArray(loaded)) loaded = {};
   if (loaded && "wakeWindowSec" in loaded) {
     delete loaded.wakeWindowSec;
     if (loaded.memoryWindowSec === 25) delete loaded.memoryWindowSec;
   }
-  return { ...DEFAULT_SETTINGS, ...loaded };
+  return { ...DEFAULT_SETTINGS, ...renamed(loaded) };
+}
+
+const OLD_NAME = /น้องบอท/g;
+const OLD_NAME_HEARD = /^(?:น้อง|นอง|ลอง|nong)\s*(?:บอ[ทดสตล]|บอร์ด|บ็อท|บ๊อ[ทบ]|โบ๊ท|ปอ[ดต]|พอท|วอท|bo\w{1,3}|ball)$/i;
+/** ค่าที่บันทึกไว้ตอนยังชื่อ "น้องบอท" → "ชลจิ" (ทำเฉพาะไฟล์ที่คำเรียกยังไม่มีชื่อใหม่ คำเรียกที่ตั้งเองอยู่ครบ) */
+function renamed(loaded) {
+  if (!loaded || typeof loaded !== "object" || Array.isArray(loaded)) return {};
+  if ("wakeWords" in loaded && !Array.isArray(loaded.wakeWords)) delete loaded.wakeWords;
+  const words = loaded.wakeWords;
+  if (words?.some((w) => String(w).includes("ชลจิ"))) return loaded;
+  const out = {};
+  for (const [key, value] of Object.entries(loaded)) out[key] = typeof value === "string" ? value.replace(OLD_NAME, "ชลจิ") : value;
+  if (words?.some((w) => /น้องบอท/.test(w))) {
+    // แบบเพี้ยนของชื่อเดิม (น้องบอด น้อง bot ลองบอท ...) ไม่ใช้แล้ว
+    out.wakeWords = ["ชลจิ", ...words.filter((w) => !OLD_NAME_HEARD.test(String(w).trim()))].slice(0, 20);
+  }
+  return out;
 }
 
 export function saveSettings(settings) {

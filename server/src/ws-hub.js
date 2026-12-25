@@ -199,7 +199,7 @@ export function createHub({ getSettings, setSettings }) {
       });
       broadcastOperators("retrieval", { displayId: doc.displayId, id, ...result.retrieval });
       const worried = result.source === "rag" && guard.soundsWorried(result.reply);
-      if (worried) careAlert(doc, "worried", "น้องบอทได้ยินเรื่องที่น่าเป็นห่วง");
+      if (worried) careAlert(doc, "worried", "ชลจิได้ยินเรื่องที่น่าเป็นห่วง");
       logEvent({
         displayId: doc.displayId,
         kind: "say",
@@ -581,7 +581,7 @@ export function createHub({ getSettings, setSettings }) {
               break;
             case "speech_done":
               memory.noteSpeechDone(doc.displayId);
-              // ระหว่างเกม เปิดหูรอคำตอบนานขึ้น ผู้เล่นตอบได้เลยโดยไม่ต้องเรียกชื่อน้องบอทก่อน
+              // ระหว่างเกม เปิดหูรอคำตอบนานขึ้น ผู้เล่นตอบได้เลยโดยไม่ต้องเรียกชื่อชลจิก่อน
               if (quiz.isAwaitingAnswer(doc.displayId)) gate.openEar(doc.gateState, (settings().quizAnswerSec ?? 20) * 1000);
               else if (doc.awaitingAsk) gate.openBareAckWindow(doc.gateState); // เพิ่งตอบรับการเรียก รอฟังคำถาม
               else if (gate.needsWakeword(effectiveSettingsFor(doc.displayId).listenGate)) gate.rest(doc.gateState); // ข้อถัดไปต้องเรียกชื่อ

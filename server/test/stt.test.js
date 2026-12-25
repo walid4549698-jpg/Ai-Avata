@@ -80,26 +80,26 @@ test("Chrome ไม่ยืนยันสักที -> ข้อความ
 });
 
 test("เรียกชื่อ หยุดนิดหนึ่ง แล้วถาม -> ส่งรวมเป็นประโยคเดียว", async () => {
-  rec.say("น้องบอท", true);
+  rec.say("ชลจิ", true);
   await wait(400);
   assert.deepEqual(finals, []);
   rec.say("ห้องน้ำอยู่ไหน", false);
   await wait(700); // เกินเวลารอแล้ว แต่กำลังพูดอยู่ ต้องรอให้จบ
   assert.deepEqual(finals, []);
   rec.say("ห้องน้ำอยู่ไหน", true);
-  assert.deepEqual(finals, ["น้องบอท ห้องน้ำอยู่ไหน"]);
+  assert.deepEqual(finals, ["ชลจิ ห้องน้ำอยู่ไหน"]);
 });
 
 test("เรียกชื่ออย่างเดียว -> ส่งคำเรียกหลังรอสั้น ๆ", async () => {
-  rec.say("น้องบอท", true);
+  rec.say("ชลจิ", true);
   await wait(1000);
-  assert.deepEqual(finals, ["น้องบอท"]);
+  assert.deepEqual(finals, ["ชลจิ"]);
 });
 
-test("สั่งหยุดฟังแล้ว (น้องบอทกำลังพูด) -> ข้อความค้างไม่ถูกส่ง", async () => {
-  rec.say("เสียงของน้องบอทเอง", false);
+test("สั่งหยุดฟังแล้ว (ชลจิกำลังพูด) -> ข้อความค้างไม่ถูกส่ง", async () => {
+  rec.say("เสียงของชลจิเอง", false);
   stt.stop();
-  rec.say("เสียงของน้องบอทเอง", true);
+  rec.say("เสียงของชลจิเอง", true);
   await wait(1700);
   assert.deepEqual(finals, []);
 });
@@ -116,4 +116,19 @@ test("เสียงอืม ๆ ไม่ส่ง / เน็ตมีปั
   assert.equal(rec.running, true, "ยังลองฟังต่อ");
   rec.say("ข้อหนึ่ง", true);
   assert.deepEqual(problems, ["network", null]);
+});
+
+test("ชื่อที่ถอดเสียงเพี้ยนก็รอฟังคำถามต่อ แต่ประโยคที่ถามมาแล้วส่งทันที", () => {
+  for (const name of ["ชนจิ", "น้องชลจิ", "ชลจี", "ชลจิต", "ชลจิครับ", "Chonji", "ชล จิ"]) {
+    finals = [];
+    rec.say(name, true);
+    assert.deepEqual(finals, [], name);
+    rec.say("ห้องน้ำอยู่ไหน", true);
+    assert.deepEqual(finals, [`${name} ห้องน้ำอยู่ไหน`]);
+  }
+  for (const t of ["ชลจิ ห้องน้ำอยู่ไหน", "ห้องน้ำอยู่ไหนครับชลจิ", "ข้อหนึ่ง", "น้องไปไหน"]) {
+    finals = [];
+    rec.say(t, true);
+    assert.deepEqual(finals, [t]);
+  }
 });

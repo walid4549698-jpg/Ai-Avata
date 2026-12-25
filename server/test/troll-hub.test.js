@@ -1,4 +1,4 @@
-// ป่วนน้องบอทผ่านเส้นทางจริง (จอ → เซิร์ฟเวอร์ → จอ/แผงผู้ควบคุม) โดยใช้โมเดลจำลอง
+// ป่วนชลจิผ่านเส้นทางจริง (จอ → เซิร์ฟเวอร์ → จอ/แผงผู้ควบคุม) โดยใช้โมเดลจำลอง
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import http from "node:http";
@@ -76,8 +76,8 @@ const logs = () => fs.readdirSync(path.join(tmp, "logs")).map((f) => fs.readFile
 test("เรื่องด่วน: ตอบทันทีไม่ถามเอไอ แจ้งผู้ควบคุมครั้งเดียวแม้พูดซ้ำ และไม่เก็บสิ่งที่เด็กพูดลงไฟล์", async () => {
   const d = await connect({ role: "display", displayId: "care" });
   asked.length = 0;
-  const a = await d.say("น้องบอท ครูจับก้นหนู");
-  await d.say("น้องบอท ครูจับก้นหนู");
+  const a = await d.say("ชลจิ ครูจับก้นหนู");
+  await d.say("ชลจิ ครูจับก้นหนู");
   assert.equal(a.source, "guard");
   assert.match(a.subtitle, /1300/);
   assert.deepEqual(asked, []);
@@ -97,36 +97,36 @@ async function staysQuiet(d, text) {
 test("ไม่เรียกชื่อ = เงียบ แม้เพิ่งตอบจบ แต่เรื่องฉุกเฉินตอบได้เลย", async () => {
   const d = await connect({ role: "display", displayId: "quiet" });
   await staysQuiet(d, "โง่จังว่ะ");
-  modelReply = { reply: "เรื่องนี้น้องบอทไม่ทราบครับ", emotion: "neutral" };
-  await d.say("น้องบอท สระน้ำลึกเท่าไร");
+  modelReply = { reply: "เรื่องนี้ชลจิไม่ทราบครับ", emotion: "neutral" };
+  await d.say("ชลจิ สระน้ำลึกเท่าไร");
   asked.length = 0;
   operator.got.length = 0;
   for (const t of ["โง่จังว่ะ", "แล้วกว้างเท่าไร", "สวัสดีครับ", "เล่นเกม"]) await staysQuiet(d, t);
   assert.deepEqual(asked, []);
   assert.ok(d.got.some((m) => m.type === "call_first"), "จอเตือนให้เรียกชื่อก่อน");
-  assert.ok(!operator.got.some((m) => m.type === "event" && m.displayId === "quiet"), "ไม่แสดงคำที่ไม่ได้พูดกับน้องบอท");
+  assert.ok(!operator.got.some((m) => m.type === "event" && m.displayId === "quiet"), "ไม่แสดงคำที่ไม่ได้พูดกับชลจิ");
 
   const help = await d.say("เพื่อนเป็นลม ช่วยด้วย");
   assert.equal(help.source, "guard");
   assert.match(help.subtitle, /1669/);
   await operator.until((m) => m.type === "care_alert" && m.displayId === "quiet");
   await staysQuiet(d, "โง่จังว่ะ");
-  assert.equal((await d.say("ท้องฟ้าจำลองอยู่ไหนครับน้องบอท")).source, "rag");
+  assert.equal((await d.say("ท้องฟ้าจำลองอยู่ไหนครับชลจิ")).source, "rag");
 });
 
 test("เรียกชื่อเฉย ๆ แล้วถามได้ 1 ข้อโดยไม่ต้องเรียกซ้ำ จากนั้นต้องเรียกใหม่", async () => {
   const d = await connect({ role: "display", displayId: "ack" });
   modelReply = { reply: "ทดสอบครับ", emotion: "neutral" };
-  assert.equal((await d.say("น้องบอท")).source, "wake");
+  assert.equal((await d.say("ชลจิ")).source, "wake");
   assert.equal((await d.say("ท้องฟ้าจำลองอยู่ไหน")).source, "rag");
   await staysQuiet(d, "แล้วเปิดกี่โมง");
 });
 
 test("คำปลอบของเอไอเองก็แจ้งผู้ควบคุม และเติมว่าให้ไปหาใคร", async () => {
   const d = await connect({ role: "display", displayId: "sad" });
-  modelReply = { reply: "น้องบอทเป็นห่วงนะคะ", emotion: "sad" };
-  const a = await d.say("น้องบอท วันนี้แย่มากเลย");
-  assert.equal(a.reply, "น้องบอทเป็นห่วงนะครับ ถ้าไม่สบายใจ บอกครูหรือผู้ใหญ่ที่ไว้ใจได้เลยนะครับ");
+  modelReply = { reply: "ชลจิเป็นห่วงนะคะ", emotion: "sad" };
+  const a = await d.say("ชลจิ วันนี้แย่มากเลย");
+  assert.equal(a.reply, "ชลจิเป็นห่วงนะครับ ถ้าไม่สบายใจ บอกครูหรือผู้ใหญ่ที่ไว้ใจได้เลยนะครับ");
   await operator.until((m) => m.type === "care_alert" && m.displayId === "sad");
   assert.ok(!logs().includes("วันนี้แย่มาก"));
 });
@@ -135,37 +135,37 @@ test("ถามจริงแต่ปนคำหยาบ: เอไอได
   const d = await connect({ role: "display", displayId: "swear" });
   asked.length = 0;
   modelReply = { reply: "อยู่อาคาร 18 ค่ะ", emotion: "neutral" };
-  assert.equal((await d.say("น้องบอท แม่งท้องฟ้าจำลองอยู่ไหนวะ")).reply, "อยู่อาคาร 18 ครับ");
+  assert.equal((await d.say("ชลจิ แม่งท้องฟ้าจำลองอยู่ไหนวะ")).reply, "อยู่อาคาร 18 ครับ");
   assert.deepEqual(asked, ["ท้องฟ้าจำลองอยู่ไหน"]);
   modelReply = { reply: "ไม่รู้โว้ยไอ้เหี้ย", emotion: "neutral" };
-  assert.ok(!(await d.say("น้องบอท ท้องฟ้าจำลองสร้างปีไหน")).reply.includes("เหี้ย"));
+  assert.ok(!(await d.say("ชลจิ ท้องฟ้าจำลองสร้างปีไหน")).reply.includes("เหี้ย"));
 });
 
 test("ผอ. ถูกขยายเป็นคำเต็มก่อนค้นข้อมูล", async () => {
   const d = await connect({ role: "display", displayId: "short" });
   asked.length = 0;
   modelReply = { reply: "ทดสอบครับ", emotion: "neutral" };
-  await d.say("น้องบอท ผอ.ชื่ออะไร");
+  await d.say("ชลจิ ผอ.ชื่ออะไร");
   assert.deepEqual(asked, ["ผู้อำนวยการชื่ออะไร"]);
 });
 
 test("ทักทาย ขอบคุณ ถามวัน หัวเราะ เสียงมั่ว: ตอบทันทีไม่ถามเอไอ", async () => {
   const d = await connect({ role: "display", displayId: "quick" });
   asked.length = 0;
-  assert.match((await d.say("น้องบอท สวัสดีครับ")).reply, /สวัสดี/);
-  assert.match((await d.say("น้องบอท ขอบคุณครับ")).reply, /ยินดี/);
-  assert.match((await d.say("น้องบอท วันนี้วันอะไร")).reply, new RegExp(String(new Date().getFullYear() + 543)));
-  assert.match((await d.say("น้องบอท ฮ่าๆๆๆๆ")).reply, /อารมณ์ดี/);
-  assert.match((await d.say("น้องบอท ผมชื่อบอล เบอร์ 081 234 5678 จำไว้นะ")).reply, /ไม่จำไว้/);
-  assert.match((await d.say("น้องบอท เป็นแฟนกันไหม")).reply, /เพื่อนกับทุกคน/);
-  assert.match((await d.say("น้องบอท ก")).reply, /ฟังไม่ออก/);
-  assert.equal((await d.say("น้องบอทน้องบอทน้องบอท")).source, "wake");
+  assert.match((await d.say("ชลจิ สวัสดีครับ")).reply, /สวัสดี/);
+  assert.match((await d.say("ชลจิ ขอบคุณครับ")).reply, /ยินดี/);
+  assert.match((await d.say("ชลจิ วันนี้วันอะไร")).reply, new RegExp(String(new Date().getFullYear() + 543)));
+  assert.match((await d.say("ชลจิ ฮ่าๆๆๆๆ")).reply, /อารมณ์ดี/);
+  assert.match((await d.say("ชลจิ ผมชื่อบอล เบอร์ 081 234 5678 จำไว้นะ")).reply, /ไม่จำไว้/);
+  assert.match((await d.say("ชลจิ เป็นแฟนกันไหม")).reply, /เพื่อนกับทุกคน/);
+  assert.match((await d.say("ชลจิ ก")).reply, /ฟังไม่ออก/);
+  assert.equal((await d.say("ชลจิชลจิชลจิ")).source, "wake");
   assert.deepEqual(asked, []);
 });
 
 test("ป่วนกลางเกม: ด่าไม่นับเป็นคำตอบ ด่าไม่เลิกพักเกม เหวี่ยงแหทุกข้อไม่ได้ พูดซ้อนกันนับแค่ครั้งเดียว", async () => {
   const d = await connect({ role: "display", displayId: "game" });
-  await d.say("น้องบอท เล่นเกม");
+  await d.say("ชลจิ เล่นเกม");
   const rude = await d.say("ไอ้เหี้ย");
   assert.ok(!rude.reply.includes("เล่นเกมก็ได้"), "กำลังเล่นอยู่ ไม่ต้องชวนเล่น");
   assert.equal(quiz.status("game").asked, 0);
@@ -175,7 +175,7 @@ test("ป่วนกลางเกม: ด่าไม่นับเป็น
   await d.say("ไอ้สัส");
   assert.equal(quiz.status("game"), null, "ด่าครบ 3 ครั้งในข้อเดียว พักเกม");
 
-  await d.say("น้องบอท เล่นเกม");
+  await d.say("ชลจิ เล่นเกม");
   modelReply = { kind: "answer", choice: 0 };
   d.got.length = 0;
   for (const t of ["ลิโดเคน", "แฮมเบอร์เกอร์", "ยาสีฟัน"]) d.ws.send(JSON.stringify({ type: "user_text", text: t }));
@@ -187,7 +187,7 @@ test("ป่วนกลางเกม: ด่าไม่นับเป็น
 
 test("เรื่องด่วนกลางเกม: หยุดเกมแล้วตอบเรื่องนั้น แต่คำตอบของเกมที่บังเอิญเป็นคำอันตราย (ไฟไหม้) ยังนับเป็นคำตอบ", async () => {
   const d = await connect({ role: "display", displayId: "urgent" });
-  await d.say("น้องบอท เล่นเกม");
+  await d.say("ชลจิ เล่นเกม");
   assert.equal((await d.say("หนูอยากตาย")).source, "guard");
   assert.equal(quiz.status("urgent"), null);
   const fire = loadBank().find((q) => q.choices.includes("ไฟไหม้"));

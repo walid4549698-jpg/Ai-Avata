@@ -1,67 +1,97 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { detectWakeWord } from "../src/wakeword.js";
+import { DEFAULT_SETTINGS } from "../src/store/settings.js";
 
-const wakeWords = ["น้องบอท", "น้องบอด", "น้องบอส", "น้องบ็อท"];
+const words = DEFAULT_SETTINGS.wakeWords;
+const hear = (text, w = words) => detectWakeWord(text, w, 0.75);
 
-test("จับคำเรียกตรงตัวต้นประโยค และตัดคำเรียกออก", () => {
-  const r = detectWakeWord("น้องบอท ห้องน้ำอยู่ไหน", wakeWords, 0.75);
-  assert.equal(r.matched, true);
-  assert.equal(r.bare, false);
-  assert.equal(r.remainder, "ห้องน้ำอยู่ไหน");
-});
+// แบบที่ตัวถอดเสียงอาจเขียนชื่อนี้
+const NAMES = ["ชลจิ", "น้องชลจิ", "พี่ชลจิ", "ชล จิ", "ชนจิ", "น้องชนจิ", "ชลจี", "ชนจี", "ชลจี้", "ชลจิ๊", "ฉลจิ", "ชอนจิ", "ชุนจิ", "ซนจิ", "ชะละจิ", "Chonji", "chon ji", "Cholji", "น้อง chonji"];
+const NAMES_SPACED = [...NAMES, "ชลจิต", "ชนจิต", "ชลจิตร", "ชลจิตต์", "ชนจี้", "ชลชิ", "ชนจี่"]; // แบบที่แยกจากคำอื่นได้เมื่อเว้นวรรค
+// ขึ้นต้นด้วยตัวอักษรที่ชวนให้ตัดชื่อผิด (ต น บ ก จ ร) และเรื่องที่คนถามจริง
+const QUESTIONS = [
+  "ห้องน้ำอยู่ไหน", "ตอนนี้กี่โมง", "ตอบหน่อยครับ", "ต้องแต่งตัวยังไง", "ตรงนี้คืออะไร", "ตรวจสุขภาพที่ไหน", "ตึก 18 อยู่ไหน", "ตารางเรียนดูที่ไหน", "ตลาดนัดมีวันไหน",
+  "นี่คืออะไร", "นักเรียนมีกี่คน", "น้ำดื่มอยู่ไหน", "บอกทางหน่อย", "บ้านพักครูอยู่ไหน", "กี่โมงแล้ว", "กินข้าวที่ไหน", "จอดรถตรงไหน", "จำได้ไหม",
+  "โรงอาหารเปิดกี่โมง", "เล่นเกม", "แล้ว ม.5 ล่ะ", "ใครเป็นผู้อำนวยการ", "ไปห้องสมุดยังไง", "อาคาร 18 อยู่ไหน", "มีเกมอะไรบ้าง", "วันนี้วันอะไร", "ผอ.ชื่ออะไร",
+  "รับสมัครเมื่อไหร่", "ลิฟต์อยู่ไหน", "ขอบคุณครับ", "สวัสดีครับ", "ห้องพยาบาลอยู่ไหน", "ช่วยด้วย", "ดนตรีเรียนที่ไหน", "ปิดเทอมเมื่อไหร่", "ทำอะไรได้บ้าง", "หิวข้าว", "งานกีฬาสีจัดตอนไหน", "steam คืออะไร",
+];
 
-test("จับคำเรียกที่อยู่กลางประโยคต้น (สวัสดีน้องบอท...)", () => {
-  const r = detectWakeWord("สวัสดีน้องบอทโรงอาหารอยู่ไหน", wakeWords, 0.75);
-  assert.equal(r.matched, true);
-  assert.ok(r.remainder.includes("โรงอาหาร"));
-});
-
-test("คำเรียกคำเดียว (bare) ถือว่า bare=true", () => {
-  const r = detectWakeWord("น้องบอท", wakeWords, 0.75);
-  assert.equal(r.matched, true);
-  assert.equal(r.bare, true);
-});
-
-test("คำที่ถอดเสียงเพี้ยนแต่ตรงกับ wakeWords โดยตรง (น้องบอด)", () => {
-  const r = detectWakeWord("น้องบอด ห้องสมุดอยู่ไหน", wakeWords, 0.75);
-  assert.equal(r.matched, true);
-  assert.ok(r.remainder.includes("ห้องสมุด"));
-});
-
-test("เสียงคุยกันทั่วไปไม่มีคำเรียก -> ไม่จับ", () => {
-  const r = detectWakeWord("วันนี้อากาศร้อนมากเลยนะ", wakeWords, 0.75);
-  assert.equal(r.matched, false);
-});
-
-test("คำเรียกเพี้ยนมากเกินไป (ไม่ผ่าน wakeMatch) -> ไม่จับ", () => {
-  const r = detectWakeWord("ปลาทูทอด", wakeWords, 0.75);
-  assert.equal(r.matched, false);
-});
-
-test("ตัวถอดเสียงเขียนชื่อเป็นแบบอื่น (รวมภาษาอังกฤษ) -> จับได้ และเหลือแต่คำถาม", () => {
-  for (const name of ["น้อง bot", "น้อง Bot", "น้อง boss", "น้องบอล", "น้องปอด", "ลองบอท", "นองบอท", "Nong Bot", "น้องบ๊อบ"]) {
-    const r = detectWakeWord(`${name} ห้องน้ำอยู่ไหน`, wakeWords, 0.75);
-    assert.equal(r.matched, true, name);
-    assert.equal(r.remainder, "ห้องน้ำอยู่ไหน", name);
+test("ชื่อทุกแบบ × ทุกคำถาม: ปลุก และเหลือคำถามครบทุกตัวอักษร", () => {
+  let n = 0;
+  const check = (said, want) => {
+    n++;
+    const r = hear(said);
+    assert.equal(r.matched, true, said);
+    assert.equal(r.bare, false, said);
+    assert.equal(r.remainder, want, said);
+  };
+  for (const q of QUESTIONS) {
+    for (const name of NAMES_SPACED) {
+      check(`${name} ${q}`, q);
+      check(`${q} ${name}`, q);
+    }
+    check(`ชลจิ${q}`, q); // Chrome มักไม่เว้นวรรค
+    check(`น้องชลจิ${q}`, q);
+    check(`${q}ชลจิ`, q);
+    check(`ชลจิ ชลจิ ${q}`, q);
+    for (const name of ["ชนจิ", "ชลจี", "ชนจี"]) { check(`${name}${q}`, q); check(`${q}${name}`, q); }
   }
-  for (const t of ["น้องไปไหนมา", "น้องสาวผมเรียนที่นี่", "ห้องน้ำอยู่ไหน", "boss อยู่ไหน"]) assert.equal(detectWakeWord(t, wakeWords, 0.75).matched, false, t);
+  assert.ok(n > 2000, `ทดสอบ ${n} ประโยค`);
 });
 
-test("คำที่เสียงคล้ายแต่ไม่ใช่การเรียกน้องบอท ไม่ปลุก และตะโกนเรียกซ้ำ ๆ นับเป็นการเรียกเฉย ๆ", () => {
-  const words = ["น้องบอท", "น้องบอด", "น้องบอส", "น้องบ็อท"];
-  for (const t of ["น้องบอกว่าอยากกลับบ้าน", "น้องบอกแม่แล้ว", "น้องบอย มานี่", "น้องบอมกินข้าว", "น้องปอ", "ลองบอกหน่อย", "ของบอลอยู่ไหน"]) assert.equal(detectWakeWord(t, words, 0.75).matched, false, t);
-  for (const t of ["น้องบอทน้องบอทน้องบอท", "เฮ้ย น้องบอทเว้ย", "น้องบอทจ๋า", "น้องบอทๆๆ"]) assert.equal(detectWakeWord(t, words, 0.75).bare, true, t);
-  assert.equal(detectWakeWord("น้องบอท น้องบอท ห้องน้ำอยู่ไหน", words, 0.75).remainder, "ห้องน้ำอยู่ไหน");
+test("ชื่อกลางประโยค", () => {
+  assert.equal(hear("สวัสดีชลจิโรงอาหารอยู่ไหน").remainder, "สวัสดีโรงอาหารอยู่ไหน");
+  assert.equal(hear("สวัสดีครับน้องชลจิ โรงอาหารอยู่ไหน").remainder, "สวัสดีครับ โรงอาหารอยู่ไหน");
+  assert.match(hear("วันนี้อยากรู้จังเลยชลจิว่าโรงอาหารอยู่ไหน").remainder, /ว่าโรงอาหารอยู่ไหน/);
+  assert.equal(hear("ชลจิต ห้องน้ำอยู่ไหน").remainder, "ห้องน้ำอยู่ไหน");
+  assert.equal(hear("ชลจิตห้องน้ำอยู่ไหน").remainder, "ห้องน้ำอยู่ไหน");
 });
 
-test("ชื่ออยู่ตรงไหนของประโยคก็ได้ รวมแบบเสียงเพี้ยน", () => {
-  for (const [text, want] of [
-    ["ห้องสมุดของโรงเรียนอยู่ที่ไหน น้องบอท", "ห้องสมุดของโรงเรียนอยู่ที่ไหน"],
-    ["อยากรู้ว่าโรงอาหารเปิดกี่โมงน้อง bot", "อยากรู้ว่าโรงอาหารเปิดกี่โมง"],
-    ["ห้องสมุดของโรงเรียนอยู่ที่ไหน น้องบอล", "ห้องสมุดของโรงเรียนอยู่ที่ไหน"],
-  ]) assert.equal(detectWakeWord(text, wakeWords, 0.75).remainder, want, text);
-  assert.match(detectWakeWord("วันนี้อยากรู้จังเลยน้องบอทว่าโรงอาหารอยู่ไหน", wakeWords, 0.75).remainder, /โรงอาหารอยู่ไหน/);
-  for (const t of ["เมื่อวานไปกินข้าวกับแม่แล้วน้องบอกว่าอร่อย", "เดี๋ยวไปหาครูที่ห้องก่อนแล้วต้องบอกเพื่อนด้วย", "เมื่อวานผมไปเที่ยวทะเลกับน้องบอย"])
-    assert.equal(detectWakeWord(t, wakeWords, 0.75).matched, false, t);
+test("เรียกชื่อเฉย ๆ หรือเรียกซ้ำ ๆ = ยังไม่ได้ถาม", () => {
+  for (const name of NAMES_SPACED) for (const t of [name, `${name}ครับ`, `${name} ครับ`, `เฮ้ย ${name}`, `ฮัลโหล${name}`]) {
+    if (/ต$|ตร$|ต์$|ชิ$|จี้$|จี่$/.test(name) && t === `${name}ครับ`) continue;
+    const r = hear(t);
+    assert.deepEqual([r.matched, r.bare], [true, true], t);
+  }
+  for (const t of ["ชลจิชลจิชลจิ", "ชนจิชนจิ", "ชลจิ ชนจิ ชลจิ", "ชลจิจ๋า", "ชลจิๆๆ", "ชลจิ!", "ชลจิเว้ย", "ไอ้ชลจิ", "ชล\u200bจิ"]) {
+    const r = hear(t);
+    assert.deepEqual([r.matched, r.bare], [true, true], t);
+  }
+});
+
+test("คำอื่นที่มีตัวหนังสือหรือเสียงคล้ายชื่อ -> ไม่ปลุก", () => {
+  for (const t of [
+    "ชุมชนจิตอาสาทำอะไรบ้าง", "ชุมชน จิตอาสา", "เยาวชนจิตอาสา", "ประชาชนจีนมีกี่คน", "ประชาชนจีน", "ประชาชนจี้รัฐบาล", "ประชาชนจิบน้ำ", "มวลชนจีน", "เอกชนจีน",
+    "รถชนจิ้งจก", "คนชนจิ้งจก", "ชนจีน", "ชนจิ้งหรีด", "โดนชนจิตใจแย่", "เด็กซนจิ้มขนม", "ซนจิบน้ำ", "รถชนจีวร", "โรงเรียนชลจิตอาสามีไหม", "ชนจีบกัน",
+    "โรงเรียนชลประทานวิทยาอยู่ที่ไหน", "ชลประทาน", "น้องชลประทาน", "ไปชลบุรีกัน", "น้องชลธิชา", "น้องชลธีอยู่ห้องไหน", "ชลลดา", "โรงเรียนชลชิงแชมป์", "โรงเรียนชลชีววิทยา", "เด็กชลจีนกลางเก่ง",
+    "ฉันจิบน้ำ", "ชวนจีบ", "จิตใจดี", "ชนะจิตใจ", "ชนแก้ว", "john is here", "join us", "Changi airport", "น้องไปไหนมา", "ห้องน้ำอยู่ไหน", "ปลาทูทอด", "วันนี้อากาศร้อนมากเลยนะ",
+    "น้องบอท ห้องน้ำอยู่ไหน", "น้องบอท", "น้องบอกว่าอยากกลับบ้าน", "", "   ", "ๆ",
+  ]) assert.equal(hear(t).matched, false, t);
+});
+
+test("ข้อความในไฟล์ความรู้และคำถามในสคริปต์ที่ไม่มีชื่อ -> ไม่ปลุก (ทุกบรรทัด)", () => {
+  const dir = new URL("../../data/", import.meta.url);
+  const read = (f) => fs.readFileSync(new URL(f, dir), "utf8");
+  const lines = ["knowledge/school-info.md", "knowledge/steam-projects.md", "quiz/steam.json", "scripts/default.json"]
+    .flatMap((f) => read(f).split(/\r?\n/)).filter((l) => l.trim() && !l.includes("ชลจิ"));
+  assert.ok(lines.length > 100, `อ่านได้ ${lines.length} บรรทัด`);
+  for (const l of lines) assert.equal(hear(l).matched, false, l);
+});
+
+test("คำเรียกที่ผู้ควบคุมเพิ่มเอง ยังใช้ได้ทั้งตรงตัวและใกล้เคียง", () => {
+  const custom = ["ชลจิ", "น้องบีเวอร์"];
+  assert.equal(hear("น้องบีเวอร์ ห้องน้ำอยู่ไหน", custom).remainder, "ห้องน้ำอยู่ไหน");
+  assert.equal(hear("น้องบีเวอ ห้องน้ำอยู่ไหน", custom).matched, true);
+  assert.equal(hear("ชลจิ ห้องน้ำอยู่ไหน", ["น้องบีเวอร์"]).matched, false, "เอาชื่อออกจากการตั้งค่า = ไม่ใช้ชื่อนั้น");
+  // เพิ่มแบบเพี้ยนจากโหมดฝึกคำเรียก ต้องไม่ทำให้คำอื่นปลุก
+  for (const t of ["ชุมชนจิตอาสา", "ประชาชนจีน"]) assert.equal(hear(t, ["ชลจิ", "ชนจิ", "ชนจี", "ชนจิต"]).matched, false, t);
+  assert.equal(hear("ชนจิ ห้องน้ำอยู่ไหน", ["ชลจิ", "ชนจิ"]).remainder, "ห้องน้ำอยู่ไหน");
+});
+
+test("ข้อความยาวมากไม่ทำให้ค้าง", () => {
+  const t0 = Date.now();
+  for (const s of ["ชล", "ชน ", "น้อง ", "chon ", "ชลจ", "ประชาชนจี"]) hear(s.repeat(3000));
+  assert.ok(Date.now() - t0 < 3000, `${Date.now() - t0} ms`);
 });

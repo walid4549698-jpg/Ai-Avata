@@ -177,7 +177,7 @@ async function stepLmUrl() {
     if (r.ok) {
       saveSettings({ lmUrl: url });
       line("  ✓ เชื่อมต่อ LM Studio ได้แล้ว");
-      if (r.ids.length === 0) line("  ! แต่ยังไม่มีโมเดลใน LM Studio — โหลดโมเดลก่อน น้องบอทถึงจะคิดคำตอบได้");
+      if (r.ids.length === 0) line("  ! แต่ยังไม่มีโมเดลใน LM Studio — โหลดโมเดลก่อน ชลจิถึงจะคิดคำตอบได้");
       return true;
     }
     line(`  ✗ ${r.why}`);
@@ -525,11 +525,11 @@ export function allInstalled() {
 /**
  * ติดตั้งทุกอย่างในครั้งเดียว (5 ขั้น) — ถามแค่ไดรฟ์ตอนเริ่ม แล้วปล่อยไว้ได้จนเสร็จ
  * เน็ตหลุดกลางทาง: เปิดใหม่จะทำต่อจากขั้นที่ค้าง (ขั้นที่เสร็จแล้วข้าม)
- * คืน true เมื่อเสียงน้องบอทพร้อมใช้
+ * คืน true เมื่อเสียงชลจิพร้อมใช้
  */
 async function installAll({ repair = false, title = "" } = {}) {
   line();
-  banner([title || (repair ? "น้องบอท — ติดตั้งใหม่ / ซ่อมการติดตั้ง" : "น้องบอท — ติดตั้งครั้งแรก")]);
+  banner([title || (repair ? "ชลจิ — ติดตั้งใหม่ / ซ่อมการติดตั้ง" : "ชลจิ — ติดตั้งครั้งแรก")]);
   line(`  ต้องต่อเน็ต ดาวน์โหลดรวมราว 5 GB ใช้เวลาตามความเร็วเน็ต — ระหว่างติดตั้งปล่อยไว้ได้เลย`);
   line();
   await checkGpu();
@@ -557,7 +557,7 @@ async function installAll({ repair = false, title = "" } = {}) {
   const fail = () => {
     line();
     line("  ✗ ติดตั้งไม่ครบ — ตรวจอินเทอร์เน็ต แล้วเปิดไฟล์ " + ENTRY_BAT + " ใหม่ จะทำต่อจากขั้นที่ค้าง");
-    line("    ระหว่างนี้น้องบอทใช้เสียง Windows ไปก่อนได้");
+    line("    ระหว่างนี้ชลจิใช้เสียง Windows ไปก่อนได้");
     return false;
   };
 
@@ -648,12 +648,12 @@ function playFile(file) {
   });
 }
 
-const SAMPLE_TEXT = "สวัสดีครับ น้องบอทยินดีต้อนรับทุกคนนะครับ มีอะไรให้ช่วยถามได้เลยครับ";
+const SAMPLE_TEXT = "สวัสดีครับ ชลจิยินดีต้อนรับทุกคนนะครับ มีอะไรให้ช่วยถามได้เลยครับ";
 
 /** เปิดบริการเสียงชั่วคราว (ถ้ายังไม่เปิด) แล้วเรียก fn — ปิดให้เองเมื่อเสร็จ */
 async function withVoiceService(purpose, fn) {
   if (!voiceInstalled()) {
-    line("  ✗ ยังไม่ได้ติดตั้งเสียงน้องบอท (เลือกข้อ 1 ก่อน)");
+    line("  ✗ ยังไม่ได้ติดตั้งเสียงชลจิ (เลือกข้อ 1 ก่อน)");
     return;
   }
   let child = null;
@@ -853,7 +853,7 @@ async function speedTest() {
 }
 
 async function setReferenceVoice() {
-  line("  เสียงต้นแบบ = คลิปเสียงพูดชัด ๆ ยาว 2–8 วินาที ไม่มีเสียงรบกวน (เสียงน้องบอทจะออกมาคล้ายคลิปนี้)");
+  line("  เสียงต้นแบบ = คลิปเสียงพูดชัด ๆ ยาว 2–8 วินาที ไม่มีเสียงรบกวน (เสียงชลจิจะออกมาคล้ายคลิปนี้)");
   line(`  รองรับไฟล์ ${VOICE_EXTS.join(" ")} (แนะนำ .wav)`);
   const raw = await ask("  ลากไฟล์เสียงมาวางในหน้าต่างนี้ แล้วกด Enter [Enter เปล่า = ยกเลิก]: ");
   const file = raw.replace(/^["']|["']$/g, "").trim();
@@ -973,7 +973,7 @@ async function stepApiVoice() {
     const api = apiSettings();
     line();
     line("  เสียงจาก API ภายนอก");
-    line("  ! ต้องต่อเน็ตตลอดเวลาใช้งาน ข้อความคำตอบของน้องบอทจะถูกส่งไปที่ผู้ให้บริการ และอาจมีค่าใช้จ่ายตามแพ็กเกจของผู้ให้บริการ");
+    line("  ! ต้องต่อเน็ตตลอดเวลาใช้งาน ข้อความคำตอบของชลจิจะถูกส่งไปที่ผู้ให้บริการ และอาจมีค่าใช้จ่ายตามแพ็กเกจของผู้ให้บริการ");
     line("    ถ้า API มีปัญหาตอนใช้งาน จอจะใช้เสียง Windows แทนเอง");
     API_PROVIDERS.forEach((p, i) => {
       const miss = missingSettings(p, api);
@@ -1013,7 +1013,7 @@ async function stepVoice() {
   for (;;) {
     const s = readSettings();
     line();
-    line("  เสียงพูดของน้องบอท");
+    line("  เสียงพูดของชลจิ");
     line(`    ตอนนี้ใช้   : ${voiceLabel(s.ttsVoice)}`);
     if (API_PROVIDERS.includes(s.ttsVoice)) {
       const api = apiSettings();
@@ -1024,9 +1024,9 @@ async function stepVoice() {
     line(`    ความเร็วพูด : ${s.ttsSpeed}`);
     line(`    ขั้นการสร้างเสียง : ${s.ttsNfe}`);
     line(`    ติดตั้งแล้ว  : ${voiceInstalled() ? `✓ (${voiceHome()})` : "✗ ยังไม่ได้ติดตั้ง"}`);
-    line("    1) ใช้เสียงน้องบอท (โมเดลเสียงในเครื่องประมวลผล)");
+    line("    1) ใช้เสียงชลจิ (โมเดลเสียงในเครื่องประมวลผล)");
     line("    2) ใช้เสียง Windows ในเครื่องแสดงผล");
-    line("    3) เปลี่ยนเสียงต้นแบบ (ของเสียงน้องบอทในเครื่อง)");
+    line("    3) เปลี่ยนเสียงต้นแบบ (ของเสียงชลจิในเครื่อง)");
     line("    4) กลับไปใช้เสียงตัวอย่าง");
     line("    5) ปรับความเร็วพูด");
     line("    6) ลองฟัง");
@@ -1040,7 +1040,7 @@ async function stepVoice() {
         if (!ok) continue;
       }
       saveSettings({ ttsVoice: "local", voiceSkip: "" });
-      line("  ✓ ใช้เสียงน้องบอท — ถ้าบริการเสียงมีปัญหา จอจะใช้เสียง Windows แทนเอง");
+      line("  ✓ ใช้เสียงชลจิ — ถ้าบริการเสียงมีปัญหา จอจะใช้เสียง Windows แทนเอง");
     } else if (c === "2") {
       saveSettings({ ttsVoice: "browser", voiceSkip: "1" }); // เลือกเอง — ไม่ต้องถามติดตั้งตอนเปิดระบบอีก
       line("  ✓ ใช้เสียง Windows ในเครื่องแสดงผล");
@@ -1097,7 +1097,7 @@ async function askInt(label, def, min, max) {
 /** ถามกติกาเกม คืนค่าที่จะบันทึก */
 async function askQuizRules(cur) {
   line(`  เกมตอบคำถาม: ${quizSummary(cur)}`);
-  line("  (เริ่มเกมเมื่อมีคนพูดขอเล่น เช่น \"เล่นเกม\" — น้องบอทตั้งคำถามเองจากไฟล์ความรู้ใน data/knowledge)");
+  line("  (เริ่มเกมเมื่อมีคนพูดขอเล่น เช่น \"เล่นเกม\" — ชลจิตั้งคำถามเองจากไฟล์ความรู้ใน data/knowledge)");
   const en = await ask(`  เปิดให้เล่นเกมไหม (y/n) [Enter = ${cur.quizEnabled ? "y" : "n"}]: `);
   const enabled = en ? /^y/i.test(en) : cur.quizEnabled;
   if (!enabled) return { quizEnabled: false };
@@ -1194,7 +1194,7 @@ async function showSummary() {
   const r = await probeLm(s.lmUrl, 2500);
   const lmState = r.ok ? "✓ เชื่อมได้" : "✗ ยังเชื่อมไม่ได้";
   line();
-  banner(["น้องบอท — เครื่องประมวลผล"]);
+  banner(["ชลจิ — เครื่องประมวลผล"]);
   line("  ค่าปัจจุบัน");
   line(`    LM Studio      : ${shortLm(s.lmUrl)}   ${lmState}`);
   line(`    โมเดลแชต       : ${s.chatModel || "(ยังไม่ได้เลือก)"}`);
@@ -1252,7 +1252,7 @@ async function runServer() {
       line("  เปิดบริการเสียงแล้ว — ระหว่างโหลดโมเดลเสียง จอจะใช้เสียง Windows ไปก่อน");
     } else {
       voiceMode = "browser";
-      line("  ! ยังไม่ได้ติดตั้งเสียงน้องบอท — รอบนี้ใช้เสียง Windows (ติดตั้งได้ด้วย ติดตั้งเสียง.bat หรือเมนู 6)");
+      line("  ! ยังไม่ได้ติดตั้งเสียงชลจิ — รอบนี้ใช้เสียง Windows (ติดตั้งได้ด้วย ติดตั้งเสียง.bat หรือเมนู 6)");
     }
     line();
   } else if (API_PROVIDERS.includes(voiceMode)) {
@@ -1318,7 +1318,7 @@ async function runServer() {
 // =====================================================================
 // ลำดับหลัก
 // =====================================================================
-// ค่าเสียงมาตรฐานของน้องบอท — ทุกเครื่องที่เปิด ติดตั้งเสียง.bat จะได้ค่านี้เหมือนกัน
+// ค่าเสียงมาตรฐานของชลจิ — ทุกเครื่องที่เปิด ติดตั้งเสียง.bat จะได้ค่านี้เหมือนกัน
 const VOICE_STANDARD = { ttsVoice: "local", ttsSpeed: 1, ttsNfe: 32, voiceSkip: "" };
 
 /** เก็บเสียงต้นแบบที่ตั้งเองไว้ในโฟลเดอร์ย่อย (ไม่ลบ) เพื่อกลับไปใช้เสียงมาตรฐาน — คืนโฟลเดอร์ที่เก็บ หรือ "" */
@@ -1363,11 +1363,11 @@ async function installVoiceMain() {
   rl = readline.createInterface({ input: process.stdin, output: process.stdout });
   let level = "";
   if (await portInUse(TTS_PORT)) {
-    line("  ✗ น้องบอทเปิดอยู่ — ปิดหน้าต่าง เปิดระบบ.bat ก่อน แล้วเปิดไฟล์นี้ใหม่");
-  } else if (await installAll({ title: "น้องบอท — ติดตั้งชุดเสียง" })) {
+    line("  ✗ ชลจิเปิดอยู่ — ปิดหน้าต่าง เปิดระบบ.bat ก่อน แล้วเปิดไฟล์นี้ใหม่");
+  } else if (await installAll({ title: "ชลจิ — ติดตั้งชุดเสียง" })) {
     const shelved = shelveCustomVoice();
     saveSettings(VOICE_STANDARD);
-    line(`  ✓ ตั้งค่าเสียงมาตรฐานแล้ว: เสียงน้องบอท ความเร็ว ${VOICE_STANDARD.ttsSpeed} ความละเอียด ${VOICE_STANDARD.ttsNfe}`);
+    line(`  ✓ ตั้งค่าเสียงมาตรฐานแล้ว: เสียงชลจิ ความเร็ว ${VOICE_STANDARD.ttsSpeed} ความละเอียด ${VOICE_STANDARD.ttsNfe}`);
     if (shelved) line(`    (เสียงต้นแบบที่เคยตั้งเองเก็บไว้ที่ ${shelved})`);
     line();
     level = await proveVoice();
@@ -1387,7 +1387,7 @@ async function installVoiceMain() {
 async function offerVoiceInstall() {
   const s = readSettings();
   if (s.voiceSkip || allInstalled() || API_PROVIDERS.includes(s.ttsVoice)) return;
-  line("  ! เครื่องนี้ยังไม่มีชุดเสียงน้องบอท (หรือเป็นรุ่นเก่า) — ถ้าไม่ติดตั้ง จอจะพูดด้วยเสียง Windows");
+  line("  ! เครื่องนี้ยังไม่มีชุดเสียงชลจิ (หรือเป็นรุ่นเก่า) — ถ้าไม่ติดตั้ง จอจะพูดด้วยเสียง Windows");
   line("    1) ติดตั้งตอนนี้ (ดาวน์โหลดราว 5 GB)");
   line("    2) รอบนี้ใช้เสียง Windows ไปก่อน");
   line("    3) ใช้เสียง Windows ตลอด ไม่ต้องถามอีก");
@@ -1410,7 +1410,7 @@ async function firstRunWizard() {
     saveSettings({ ttsVoice: installed ? "local" : "browser" });
   } else saveSettings({ ttsVoice: "local" });
   line();
-  banner(["น้องบอท — ตั้งค่าครั้งแรก (3 ขั้น)"]);
+  banner(["ชลจิ — ตั้งค่าครั้งแรก (3 ขั้น)"]);
   line("  ต้องมี LM Studio ในเครื่องนี้: ลงจาก https://lmstudio.ai → โหลดโมเดลแชต (เช่น Qwen3.5 4B)");
   line("  → แท็บ Developer → เปิด Start Server (พอร์ต 1234)");
   line();

@@ -1,7 +1,7 @@
 ﻿# เปิดจอฝั่งเครื่องแสดงผล (เรียกจาก เปิดจอ.bat) — ใช้แค่ PowerShell ที่มากับ Windows ไม่ต้องติดตั้งอะไร
-# ถาม IP เครื่องประมวลผล (จำไว้ครั้งหน้า) → ลองเชื่อมต่อ → เปิด Chrome เต็มจอไปหน้าน้องบอท
+# ถาม IP เครื่องประมวลผล (จำไว้ครั้งหน้า) → ลองเชื่อมต่อ → เปิด Chrome เต็มจอไปหน้าชลจิ
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
-$Host.UI.RawUI.WindowTitle = 'น้องบอท - เครื่องแสดงผล'
+$Host.UI.RawUI.WindowTitle = 'ชลจิ - เครื่องแสดงผล'
 $cfg = Join-Path $env:LOCALAPPDATA 'nongbot-display.txt'
 
 function Exit-WithPause([int]$code) {
@@ -32,7 +32,7 @@ if (Test-Path $cfg) { $saved = (Get-Content $cfg -Raw -ErrorAction SilentlyConti
 
 Write-Host ''
 Write-Host '  =============================================================='
-Write-Host '   น้องบอท - เปิดจอแสดงผล'
+Write-Host '   ชลจิ - เปิดจอแสดงผล'
 Write-Host '  =============================================================='
 
 $server = $null

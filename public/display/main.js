@@ -50,7 +50,7 @@ let config = {
   greeting: "",
   greetingEmotion: "neutral",
   listenGate: "wakeword",
-  idleHint: 'เรียก "น้องบอท" แล้วถามได้เลยครับ',
+  idleHint: 'เรียก "ชลจิ" แล้วถามได้เลยครับ',
   quizHint: "",
 };
 
@@ -111,7 +111,7 @@ function onSpeechEnded() {
   resumeTimer = setTimeout(() => {
     micBusy = false;
     updateMic();
-  }, 300); // กันเสียงก้องท้ายประโยคของน้องบอทเอง — สั้นไว้ คนมักตอบทันทีที่พูดจบ
+  }, 300); // กันเสียงก้องท้ายประโยคของชลจิเอง — สั้นไว้ คนมักตอบทันทีที่พูดจบ
 }
 
 function scheduleEmotionReset() {
@@ -158,7 +158,7 @@ function showQuizPanel(quiz) {
   render();
 }
 
-/** น้องบอทพูดจบแล้ว เริ่มนับเวลารอคำตอบ */
+/** ชลจิพูดจบแล้ว เริ่มนับเวลารอคำตอบ */
 function armQuizPanelTimer() {
   clearTimeout(quizPanelTimer);
   if (!quizPanel.hidden) quizPanelTimer = setTimeout(hideQuizPanel, QUIZ_PANEL_MS);
@@ -172,7 +172,7 @@ const STT_PROBLEM = {
 };
 let callFirstTimer = null;
 
-/** แสดงข้อความที่กำลังได้ยิน เฉพาะตอนกำลังคุยกับน้องบอท (ไม่แสดงเสียงคนเดินผ่าน) */
+/** แสดงข้อความที่กำลังได้ยิน เฉพาะตอนกำลังคุยกับชลจิ (ไม่แสดงเสียงคนเดินผ่าน) */
 function showHeard(text) {
   if (attentionOn && phase === "listening") subtitleEl.textContent = `“${text}”`;
 }

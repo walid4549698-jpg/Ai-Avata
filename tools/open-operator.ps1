@@ -1,7 +1,7 @@
 ﻿# เปิดหน้าควบคุม (เรียกจาก เปิดหน้าควบคุม.bat) — ใช้แค่ PowerShell ที่มากับ Windows ไม่ต้องติดตั้งอะไร
 # หาเครื่องประมวลผลให้เอง: เครื่องนี้ก่อน → IP ที่เคยใส่ → ไม่เจอค่อยถาม แล้วเปิดหน้าควบคุมในเบราว์เซอร์
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
-$Host.UI.RawUI.WindowTitle = 'น้องบอท - หน้าควบคุม'
+$Host.UI.RawUI.WindowTitle = 'ชลจิ - หน้าควบคุม'
 $root = Split-Path -Parent $PSScriptRoot
 $cfg = Join-Path $env:LOCALAPPDATA 'nongbot-operator.txt'
 
@@ -34,7 +34,7 @@ function Test-Server([string]$addr) {
 
 function Open-Operator([string]$addr) {
   $url = "http://$addr/operator/"
-  Write-Host "  ✓ เจอน้องบอทแล้ว กำลังเปิดหน้าควบคุม $url"
+  Write-Host "  ✓ เจอชลจิแล้ว กำลังเปิดหน้าควบคุม $url"
   if ($env:NONGBOT_DRYRUN -eq '1') { Write-Host "  [ทดสอบ] เปิด $url"; exit 0 }
   Start-Process $url
   Start-Sleep -Seconds 2
@@ -43,20 +43,20 @@ function Open-Operator([string]$addr) {
 
 Write-Host ''
 Write-Host '  =============================================================='
-Write-Host '   น้องบอท - เปิดหน้าควบคุม'
+Write-Host '   ชลจิ - เปิดหน้าควบคุม'
 Write-Host '  =============================================================='
 
 while ($true) {
-  Write-Host '  กำลังหาน้องบอท...'
+  Write-Host '  กำลังหาชลจิ...'
   if (Test-Server $local) { Open-Operator $local }
   $saved = ''
   if (Test-Path $cfg) { $saved = Get-ServerAddress (Get-Content $cfg -Raw -ErrorAction SilentlyContinue) }
   if ($saved -and (Test-Server $saved)) { Open-Operator $saved }
 
   Write-Host ''
-  Write-Host '  X ยังไม่เจอน้องบอท'
+  Write-Host '  X ยังไม่เจอชลจิ'
   Write-Host '     - ถ้าเครื่องนี้คือเครื่องประมวลผล: เปิด เปิดระบบ.bat แล้วกด Enter ให้ระบบทำงานก่อน'
-  Write-Host '     - ถ้าน้องบอทอยู่อีกเครื่อง: พิมพ์ IP ของเครื่องนั้น เช่น 192.168.1.20 (จำไว้ให้ครั้งหน้า)'
+  Write-Host '     - ถ้าชลจิอยู่อีกเครื่อง: พิมพ์ IP ของเครื่องนั้น เช่น 192.168.1.20 (จำไว้ให้ครั้งหน้า)'
   $ans = Read-Host '  กด Enter = ลองใหม่  หรือพิมพ์ IP'
   if ($null -eq $ans) { exit 1 }
   $addr = Get-ServerAddress $ans

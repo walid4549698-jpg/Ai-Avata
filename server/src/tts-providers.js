@@ -1,4 +1,4 @@
-// แหล่งสร้างเสียงพูดของน้องบอท — ทุกแหล่งรับข้อความ แล้วคืนไฟล์ WAV (Buffer) แบบเดียวกัน
+// แหล่งสร้างเสียงพูดของชลจิ — ทุกแหล่งรับข้อความ แล้วคืนไฟล์ WAV (Buffer) แบบเดียวกัน
 // ใช้ร่วมกันทั้งเซิร์ฟเวอร์ (server/src/tts.js) และหน้าต่างตั้งค่า (tools/start-server.mjs)
 // ไฟล์นี้ไม่อ่านค่าเอง — ผู้เรียกส่งค่าตั้ง (settings) เข้ามา จะได้ใช้ค่าล่าสุดเสมอ
 //
@@ -8,7 +8,7 @@ const SAMPLE_RATE = 24000;
 
 /** แหล่งเสียงทั้งหมด (คีย์เก็บใน .env เป็น TTS_VOICE) */
 export const PROVIDERS = {
-  local: { server: true, label: "เสียงน้องบอท (โมเดลในเครื่อง)" },
+  local: { server: true, label: "เสียงชลจิ (โมเดลในเครื่อง)" },
   browser: { server: false, label: "เสียง Windows ในเครื่องแสดงผล" },
   gemini: { server: true, cloud: true, label: "Google Gemini (API)" },
   azure: { server: true, cloud: true, label: "Microsoft Azure Speech (API)" },

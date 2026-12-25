@@ -362,7 +362,7 @@ newScriptBtn.addEventListener("click", async () => {
     format: "ai-avatar-script",
     version: 1,
     title: "สคริปต์ใหม่",
-    fallback: { reply: "ขอโทษครับ เรื่องนี้น้องบอทยังไม่ทราบ", emotion: "sad" },
+    fallback: { reply: "ขอโทษครับ เรื่องนี้ชลจิยังไม่ทราบ", emotion: "sad" },
     entries: [],
   };
   try {

@@ -206,7 +206,7 @@ html, body {
   font-size: clamp(0.9rem, 1.3vw, 1.4rem);
   color: #4a5b73;
 }
-/* เลื่อนน้องบอทไปทางซ้าย ให้ตัวเลือกไม่ทับ */
+/* เลื่อนชลจิไปทางซ้าย ให้ตัวเลือกไม่ทับ */
 #avatar, #glow { transition: transform 0.4s ease, opacity 0.3s ease; }
 .quiz-on #avatar, .quiz-on #glow { transform: translateX(-22vw); }
 

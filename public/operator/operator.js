@@ -316,7 +316,7 @@ document.getElementById("quiz-alert-done").addEventListener("click", () => {
   quizAlert.hidden = true;
 });
 
-/** มีคนพูดเรื่องด่วนกับน้องบอท (เจ็บ ถูกทำร้าย อยากทำร้ายตัวเอง ฯลฯ) */
+/** มีคนพูดเรื่องด่วนกับชลจิ (เจ็บ ถูกทำร้าย อยากทำร้ายตัวเอง ฯลฯ) */
 const careAlert = document.getElementById("care-alert");
 function showCareAlert(msg) {
   const time = new Date(msg.at || Date.now()).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" });

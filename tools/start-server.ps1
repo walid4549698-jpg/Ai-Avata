@@ -3,7 +3,7 @@
 param([switch]$InstallVoice)
 $bat = if ($InstallVoice) { 'ติดตั้งเสียง.bat' } else { 'เปิดระบบ.bat' }
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
-$Host.UI.RawUI.WindowTitle = 'น้องบอท - เครื่องประมวลผล'
+$Host.UI.RawUI.WindowTitle = 'ชลจิ - เครื่องประมวลผล'
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 

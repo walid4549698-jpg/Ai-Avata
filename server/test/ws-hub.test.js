@@ -68,7 +68,7 @@ test("presence+wakeword, ไม่มี VISION_URL/ไม่มีเฟรม�
   // รอให้ตั้งค่าเริ่มต้น (config/camera/attention/listening) ส่งมาก่อน
   await waitForType(ws, "listening");
 
-  ws.send(JSON.stringify({ type: "user_text", id: "q1", text: "น้องบอท โรงเรียนเปิดกี่โมง" }));
+  ws.send(JSON.stringify({ type: "user_text", id: "q1", text: "ชลจิ โรงเรียนเปิดกี่โมง" }));
   const say = await waitForType(ws, "say");
   assert.equal(say.source, "script");
   assert.ok(say.reply.includes("เจ็ดโมงครึ่ง"));

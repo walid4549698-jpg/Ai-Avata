@@ -121,15 +121,15 @@ test("ผ่านจอจริง: เรียกชื่อแล้วถ
     return m;
   };
 
-  await say("น้องบอท แผน ITP คืออะไร");
+  await say("ชลจิ แผน ITP คืออะไร");
   assert.deepEqual(asked.at(-1), ["แผน ITP คืออะไร"]);
-  await say("น้องบอท รับเข้าชั้นไหนบ้าง");
+  await say("ชลจิ รับเข้าชั้นไหนบ้าง");
   assert.deepEqual(asked.at(-1), ["แผน ITP คืออะไร", JSON.stringify({ reply: "คำตอบที่ 1 ครับ", emotion: "neutral" }), "รับเข้าชั้นไหนบ้าง"]);
   assert.match(systemPrompt, /ถามต่อจากบทสนทนาก่อนหน้า/);
-  await say("น้องบอท ผมเป็นคนใหม่ โรงอาหารอยู่ตรงไหน");
+  await say("ชลจิ ผมเป็นคนใหม่ โรงอาหารอยู่ตรงไหน");
   assert.deepEqual(asked.at(-1), ["ผมเป็นคนใหม่ โรงอาหารอยู่ตรงไหน"]);
   assert.doesNotMatch(systemPrompt, /ถามต่อจากบทสนทนาก่อนหน้า/);
-  assert.equal((await say("น้องบอท")).source, "wake");
+  assert.equal((await say("ชลจิ")).source, "wake");
   await say("มีสระว่ายน้ำไหม");
   assert.deepEqual(asked.at(-1), ["ผมเป็นคนใหม่ โรงอาหารอยู่ตรงไหน", JSON.stringify({ reply: "คำตอบที่ 3 ครับ", emotion: "neutral" }), "มีสระว่ายน้ำไหม"]);
 

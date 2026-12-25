@@ -45,18 +45,41 @@ function diceCoefficient(a, b) {
 const WAKE_PREFIX_WINDOW = 12; // แบบใกล้เคียง (ไม่ตรงตัว) หาเฉพาะต้นและท้ายประโยค
 const WAKE_SUFFIX_WINDOW = 8;
 
-// ตัวถอดเสียงเขียน "น้องบอท" ได้หลายแบบ รวมภาษาอังกฤษ — ใช้เพิ่มให้เองเมื่อคำเรียกมี "น้องบอท" (ไม่ต้องไปตั้งค่า)
-const SOUND_ALIKE = {
-  น้องบอท: ["น้องbot", "น้องbots", "น้องbolt", "น้องboss", "น้องball", "น้องbott", "น้องโบ๊ท", "น้องบ๊อท", "น้องบ๊อบ", "น้องบอต", "น้องบอร์ด", "น้องปอด", "น้องปอต", "น้องพอท", "น้องวอท", "นองบอท", "ลองบอท", "nongbot", "nongbob"],
-};
+// ---------- ชื่อ "ชลจิ" ----------
+// ตัวถอดเสียงเขียนชื่อนี้ได้หลายแบบ (ชนจิ ชลจี ชลจิต ฉลจิ chonji ...) และชื่อสั้น จึงไปซ้อนอยู่ในคำอื่นได้
+// เช่น "ชุมชนจิตอาสา" "ประชาชนจีน" "รถชนจิ้งจก" — ต้องดูตัวอักษรรอบ ๆ ด้วย ไม่ใช่แค่มีตัวหนังสือตรงกัน
+// ใช้ให้เองเมื่อคำเรียกในการตั้งค่ามี "ชลจิ"
+const NAME = "ชลจิ";
+const MARK = "[ะ-ฺๅ็-๎]"; // สระ/วรรณยุกต์ที่ต้องเกาะตัวหน้า
+const END = "(?=$|[^ก-๎]|ๆ)";
+// ตัวถัดไปขึ้นพยางค์ใหม่ (คำถัดไป) ไม่ใช่ตัวสะกดของชื่อ: "ชนจิ|นี่" ใช่ แต่ "ชนจีน" "ชนจิบ" ไม่ใช่
+const NEXT_WORD = `(?=[เแโไใ]|[ขคฉชซฝฟผพถทธยรลศสหอฮ]|ดนตรี|[กงจดตนบปมว](?:${MARK}|[อรล]))`;
+const REAL_WORD = "(?!จิต(?:อาสา|สำ|ใจ|ใต้|วิท|รกร|สาธาร|แพทย์|เวช|เภท|ศึกษา|ผิด)|จีนกลาง)";
+// "ชลจิต ห้องน้ำ" ต เป็นส่วนของชื่อ แต่ "ชลจิตอนนี้" "ชลจิตรงไหน" "ชลจิตก" ต เป็นของคำถัดไป
+const FINAL_T = `ต(?:ต์|์|ร${END}|${END}|(?=[เแโไใ]|[ขคฉชซฝฟผพถทธยศสหฮ](?!์)|[กงจดนบปมว](?:${MARK}|อ)))`;
+const JI = `จิ(?:${FINAL_T}|(?!${MARK}))`;
+const JI_LOOSE = `จ[ิี][่-๋]?(?:${END}|${NEXT_WORD})|ช[ิี][่-๋]?${END}`;
+const COMPOUND = "(?<!ประชา|เยาว|ชุม|มวล|เอก|ธารณ|ปวง|ฝูง|หมู่|สามัญ|ปุถุ|อารย|อริย|ทุร|บรรพ|วัย|วรรณ|รถ|โดน|ถูก|เดิน|วิ่ง|พุ่ง|ขับ|ขี่)";
+const NAME_RE = new RegExp(
+  "(?:(?:น้อง|นอง|ลอง|พี่|คุณ)\\s*)?(?:" +
+    `(?:ชล(?:ละ|ะ)?|ชะละ)\\s*${REAL_WORD}(?:${JI}|${JI_LOOSE})|` +
+    `${COMPOUND}(?:ชน|ชอน|โชน|ชุน|ฉล|ฉน|ซน|ซล)\\s?${REAL_WORD}(?:จิ${FINAL_T}|จ[ิี](?:${END}|${NEXT_WORD})|จ[ิี][่-๋]${END})|` +
+    "\\b(?:ch|sh|j)oh?[ln][\\s-]*(?:jee|jie|ji|chi|gi)t?\\b)",
+  "i"
+);
 
-function withSoundAlike(wakeWords) {
-  const extra = wakeWords.flatMap((w) => SOUND_ALIKE[normalize(String(w))] || []);
-  return extra.length ? [...wakeWords, ...extra] : wakeWords;
+/** ตำแหน่งชื่อ "ชลจิ" (รวมแบบถอดเสียงเพี้ยน) ในข้อความ — { start, end } หรือ null */
+export function findName(text) {
+  const m = NAME_RE.exec(text);
+  return m && { start: m.index, end: m.index + m[0].length };
 }
 
-// เสียงใกล้ "น้องบอท" แต่เป็นคำอื่นแน่ ๆ เช่น "น้องบอกว่า" "น้องบอย" "น้องปอ" (ตรวจเฉพาะตอนเทียบแบบใกล้เคียง)
-const NOT_WAKE = /(?:น้อง|ลอง|ของ|ต้อง)บอ(?:ก|ย|ม)|น้องปอ(?![ดตท])|ของบอ/;
+const isNameForm = (word) => {
+  const hit = findName(word);
+  return !!hit && hit.start === 0 && hit.end === word.length;
+};
+const ATTACHED = new RegExp(`^${MARK}`);
+
 // พูดแค่คำพวกนี้นอกจากชื่อ = เรียกเฉย ๆ ยังไม่ได้ถาม
 const CALL_ONLY = /ๆ|เฮ้ย|เฮ้|เว้ย|โว้ย|วะ|ฮัลโหล|ฮัลโล|ไอ้|นี่|จ๋า|จ้า|จ้ะ|ครับ|คับ|ค่ะ|คะ|[\s.,!?ฯ]/g;
 
@@ -68,17 +91,26 @@ export function detectWakeWord(text, configuredWords, wakeMatch = 0.75) {
   if (!text || !Array.isArray(configuredWords) || configuredWords.length === 0) {
     return { matched: false };
   }
-  const wakeWords = withSoundAlike(configuredWords);
+  text = text.replace(/[\u200b-\u200f\u2060\ufeff]/g, "");
   const { norm, map } = normalizeWithMap(text);
   if (!norm) return { matched: false };
+
+  const words = configuredWords.map((w) => String(w).trim());
+  if (words.some((w) => normalize(w) === NAME)) {
+    const hit = findName(text);
+    if (hit) return called(text, hit.start, hit.end, { exact: true, score: 1 }, configuredWords);
+  }
+  // คำที่เป็นชื่อแบบเพี้ยนอยู่แล้ว (เช่นเพิ่มจากโหมดฝึกคำเรียก) ใช้กฎด้านบนอย่างเดียว ไม่อย่างนั้น "ชุมชนจิตอาสา" จะปลุก
+  const wakeWords = words.some((w) => normalize(w) === NAME) ? words.filter((w) => !isNameForm(w)) : words;
 
   let best = null; // {idx, len, exact, score}
 
   for (const w of wakeWords) {
     const nw = normalize(w);
     if (!nw) continue;
-    const idx = norm.indexOf(nw); // ตรงตัว: อยู่ตรงไหนของประโยคก็ได้ เช่น "ห้องน้ำอยู่ไหนครับน้องบอท"
-    // เจอหลายแบบ ใช้ตัวที่ยาวสุด ("น้องbots" ไม่เหลือ s ค้าง)
+    const idx = norm.indexOf(nw); // ตรงตัว: อยู่ตรงไหนของประโยคก็ได้
+    if (idx !== -1 && ATTACHED.test(norm.slice(idx + nw.length))) continue; // คำอื่นที่ขึ้นต้นเหมือนกัน
+    // เจอหลายแบบ ใช้ตัวที่ยาวสุด
     if (idx !== -1 && (!best || nw.length > best.len)) {
       best = { idx, len: nw.length, exact: true, score: 1 };
     }
@@ -95,7 +127,7 @@ export function detectWakeWord(text, configuredWords, wakeMatch = 0.75) {
         const window = norm.slice(i, i + nw.length);
         if (window.length < Math.ceil(nw.length * 0.6)) continue;
         const score = diceCoefficient(window, nw);
-        // คะแนนเท่ากัน เลือกช่วงที่ขึ้นต้นเหมือนคำเรียก ไม่อย่างนั้นจะตัดเลื่อนไปกินตัวอักษรของคำก่อนหน้า ("ไหน น้องบอล")
+        // คะแนนเท่ากัน เลือกช่วงที่ขึ้นต้นเหมือนคำเรียก ไม่อย่างนั้นจะตัดเลื่อนไปกินตัวอักษรของคำก่อนหน้า
         const aligned = window.slice(0, 2) === nw.slice(0, 2);
         if (!best || score > best.score || (score === best.score && aligned && !best.aligned)) {
           best = { idx: i, len: window.length, exact: false, score, aligned };
@@ -103,7 +135,6 @@ export function detectWakeWord(text, configuredWords, wakeMatch = 0.75) {
       }
     }
     if (!best || best.score < wakeMatch) return { matched: false };
-    if (NOT_WAKE.test(norm.slice(Math.max(0, best.idx - 2), best.idx + best.len + 1))) return { matched: false };
   }
 
   const startOrig = map[best.idx];
@@ -111,16 +142,21 @@ export function detectWakeWord(text, configuredWords, wakeMatch = 0.75) {
   const endOrig =
     endNormIdx < map.length ? map[endNormIdx] + 1 : text.length;
 
-  let remainder = (text.slice(0, startOrig) + text.slice(endOrig)).trim();
-  // ตะโกนเรียกซ้ำ ๆ "น้องบอทน้องบอทน้องบอท" → ตัดชื่อออกให้หมด
+  return called(text, startOrig, endOrig, best, configuredWords);
+}
+
+/** ตัดชื่อออกจากประโยค เหลือแต่คำถาม */
+function called(text, start, end, { exact, score }, configuredWords) {
+  let remainder = (text.slice(0, start) + text.slice(end)).trim();
+  // ตะโกนเรียกซ้ำ ๆ "ชลจิชลจิชลจิ" → ตัดชื่อออกให้หมด
   const again = remainder ? detectWakeWord(remainder, configuredWords, 1) : null;
   if (again?.matched && again.exact) remainder = again.remainder;
   const bare = remainder.replace(CALL_ONLY, "").length === 0;
 
   return {
     matched: true,
-    exact: best.exact,
-    score: best.score,
+    exact,
+    score,
     bare,
     remainder,
   };
@@ -128,4 +164,4 @@ export function detectWakeWord(text, configuredWords, wakeMatch = 0.75) {
 
 export const _internal = { normalize, diceCoefficient };
 
-export default { detectWakeWord };
+export default { detectWakeWord, findName };

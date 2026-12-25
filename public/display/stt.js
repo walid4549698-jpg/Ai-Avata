@@ -23,10 +23,15 @@ function isFillerOnly(text) {
   return FILLERS.has(compact(text));
 }
 
-/** เรียกชื่ออย่างเดียว ยังไม่มีคำถาม (ชื่อถอดเสียงเพี้ยนได้ จึงดูแค่ "น้อง" + สั้น) */
+/** ชื่อ "ชลจิ" แบบหลวม ๆ (รวมที่ถอดเสียงเพี้ยน) — ใช้แค่ตัดสินว่าจะรอฟังต่อไหม เซิร์ฟเวอร์เป็นคนตัดสินจริง */
+const NAME_LIKE = /(?:น้อง|นอง|ลอง|พี่|คุณ)?(?:(?:โช|ช[อุ]?|ฉ|ซ)[นล](?:ละ|ะ)?[จช][ิี][่-๋]?(?:ต(?:ร|์)?$)?|(?:ch|sh|j)oh?[ln]-?(?:jee|jie|ji|chi|gi))/gi;
+const CALL_EXTRA = 5; // เรียกแบบมีคำแถมสั้น ๆ ได้ เช่น "ชลจิครับ"
+
+/** เรียกชื่ออย่างเดียว ยังไม่มีคำถาม */
 function isCallOnly(text) {
   const t = compact(text);
-  return t.length <= 12 && /น้อง|นอง|ลอง/.test(t);
+  const rest = t.replace(NAME_LIKE, "");
+  return rest !== t && rest.length <= CALL_EXTRA;
 }
 
 let recognition = null;

@@ -9,7 +9,7 @@ import { WebSocketServer, WebSocket } from "ws";
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "avatar-quiz-"));
 for (const d of ["scripts", "knowledge", "logs"]) fs.mkdirSync(path.join(tmpDir, d), { recursive: true });
-fs.writeFileSync(path.join(tmpDir, "knowledge", "persona.md"), "# บุคลิก\nน้องบอทเป็นตัวการ์ตูนต้อนรับ พูดสุภาพ ห้ามเอาไปตั้งคำถาม");
+fs.writeFileSync(path.join(tmpDir, "knowledge", "persona.md"), "# บุคลิก\nชลจิเป็นตัวการ์ตูนต้อนรับ พูดสุภาพ ห้ามเอาไปตั้งคำถาม");
 fs.writeFileSync(
   path.join(tmpDir, "knowledge", "game-data.md"),
   "# ข้อมูลเกม\nเมืองหลวงของประเทศฝรั่งเศสคือกรุงปารีส มีหอไอเฟลเป็นสัญลักษณ์ที่มีชื่อเสียงไปทั่วโลก\n\n" +
@@ -250,7 +250,7 @@ test("ผ่านจอจริง: เรียกชื่อแล้วข
   display.send(JSON.stringify({ type: "hello", role: "display", displayId: "quiz-screen", voices: [] }));
   await fromDisplay("listening");
 
-  display.send(JSON.stringify({ type: "user_text", id: "a", text: "น้องบอท เล่นเกมหน่อย" }));
+  display.send(JSON.stringify({ type: "user_text", id: "a", text: "ชลจิ เล่นเกมหน่อย" }));
   const ask = await fromDisplay("say", (m) => m.id === "a");
   assert.equal(ask.source, "quiz");
   assert.ok(ask.reply.includes(Q_PARIS.question));
@@ -289,7 +289,7 @@ test("ผ่านจอจริง: เรียกชื่อแล้วข
   other.send(JSON.stringify({ type: "hello", role: "display", displayId: "other-screen", voices: [] }));
   await fromOther("listening");
   other.send(JSON.stringify({ type: "user_text", id: "d0", text: "คุยกันเองไม่ได้เรียก", alts: ["คุยกันเอง"] })); // ไม่มีคำเรียก ต้องเงียบ
-  other.send(JSON.stringify({ type: "user_text", id: "d", text: "ลองกบ", alts: ["น้องบอท"] }));
+  other.send(JSON.stringify({ type: "user_text", id: "d", text: "ลองกบ", alts: ["ชลจิ"] }));
   assert.equal((await fromOther("say")).id, "d");
   const on = await fromOther("attention", (m) => m.on);
   assert.ok(on.ms > 0 && on.ms <= 8000, "บอกจอว่าฟังต่ออีกนานเท่าไร");
