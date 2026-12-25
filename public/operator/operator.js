@@ -52,6 +52,8 @@ let wakeTrainingTimer = null;
 
 // ---------- PIN ----------
 
+const offlineBanner = document.getElementById("offline-banner");
+
 function showPinScreen(message) {
   pinScreen.hidden = false;
   appEl.hidden = true;
@@ -110,6 +112,7 @@ function connectWs() {
       showPinScreen("รหัส PIN ไม่ถูกต้อง");
     } else {
       // เชื่อมต่อหลุดด้วยเหตุอื่น ลองใหม่
+      offlineBanner.hidden = appEl.hidden;
       setTimeout(() => {
         if (getPin()) connectWs();
       }, 2000);
@@ -120,13 +123,16 @@ function connectWs() {
 function handleWsMessage(msg) {
   switch (msg.type) {
     case "hello_ok":
+      offlineBanner.hidden = true;
+      readySound();
       settings = msg.settings;
       showApp();
       fillSettingsForm();
       loadScripts();
       break;
     case "error":
-      showPinScreen(msg.message || "รหัส PIN ไม่ถูกต้อง");
+      if (appEl.hidden) showPinScreen(msg.message || "รหัส PIN ไม่ถูกต้อง");
+      else addTranscriptEvent({ kind: "error", displayId: "แผง", text: msg.message }); // สั่งงานผิดพลาด ไม่ใช่รหัสผิด — ห้ามเด้งครูออก
       break;
     case "quiz_notice":
       quizStatusEl.textContent = msg.message || "";
@@ -156,6 +162,12 @@ function handleWsMessage(msg) {
       break;
     case "care_alert":
       showCareAlert(msg);
+      break;
+    case "care_remind": // ยังไม่มีใครกดรับทราบ เตือนซ้ำ
+      if (careAlerts.length) beep();
+      break;
+    case "care_list":
+      setCareAlerts(msg.alerts || []);
       break;
     case "quiz_win":
       showQuizWinner(msg);
@@ -250,6 +262,7 @@ const KIND_LABEL = {
   memory_reset: "ล้างความจำ",
   quiz_win: "ผู้ชนะเกม",
   care_alert: "ต้องไปดูแล",
+  care_done: "ครูรับทราบแล้ว",
 };
 
 // ---------- เกมตอบคำถาม ----------
@@ -273,6 +286,7 @@ const QUIZ_OUTCOME = {
   lose: "ไม่ได้รางวัล",
   left: "ผู้เล่นเดินออกไป",
   stopped: "ผู้ควบคุมจบเกม",
+  urgent: "หยุดเพราะมีเหตุด่วน",
   unavailable: "ตั้งคำถามไม่ได้",
   error: "ตั้งคำถามข้อต่อไปไม่ได้",
 };
@@ -286,9 +300,28 @@ function updateQuizStatus(msg) {
   quizStatusEl.textContent = lines.length ? lines.join("\n") : `ยังไม่มีใครเล่น (ล่าสุด: ${QUIZ_OUTCOME[msg.outcome] || msg.outcome})`;
 }
 
+let beepCtx = null;
+const soundBanner = document.getElementById("sound-banner");
+
+/** Chrome ไม่ให้หน้าเว็บมีเสียงจนกว่าจะคลิกครั้งแรก (เช่นหลังรีเฟรช) — บอกครูไว้ ไม่อย่างนั้นเตือนแบบไม่มีเสียง */
+function readySound() {
+  try {
+    beepCtx ??= new (window.AudioContext || window.webkitAudioContext)();
+    const show = () => (soundBanner.hidden = beepCtx.state === "running");
+    beepCtx.onstatechange = show;
+    beepCtx.resume();
+    show();
+  } catch {
+    /* เบราว์เซอร์ไม่มีเสียง — ยังเห็นแถบแจ้งเตือน */
+  }
+}
+window.addEventListener("pointerdown", () => beepCtx?.resume());
+window.addEventListener("keydown", () => beepCtx?.resume());
+
 function beep() {
   try {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const ctx = (beepCtx ??= new (window.AudioContext || window.webkitAudioContext)());
+    ctx.resume();
     [0, 0.25].forEach((t) => {
       const o = ctx.createOscillator();
       const g = ctx.createGain();
@@ -316,17 +349,54 @@ document.getElementById("quiz-alert-done").addEventListener("click", () => {
   quizAlert.hidden = true;
 });
 
-/** มีคนพูดเรื่องด่วนกับชลจิ (เจ็บ ถูกทำร้าย อยากทำร้ายตัวเอง ฯลฯ) */
-const careAlert = document.getElementById("care-alert");
-function showCareAlert(msg) {
-  const time = new Date(msg.at || Date.now()).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" });
-  document.getElementById("care-alert-text").textContent = `จอ ${msg.displayId} เวลา ${time}: ${msg.label} — ช่วยไปดูด้วย`;
-  careAlert.hidden = false;
-  beep();
+// ---------- เหตุด่วน (เจ็บ ถูกทำร้าย อยากทำร้ายตัวเอง ฯลฯ) ----------
+// แต่ละเหตุมีปุ่มรับทราบของตัวเอง เหตุใหม่ไม่ทับเหตุเก่า และทุกแผงเห็นตรงกัน
+const careAlertsEl = document.getElementById("care-alerts");
+const PAGE_TITLE = document.title;
+const BEEP_GAP_MS = 5000; // เรื่องเดิมถูกพูดรัว เตือนซ้ำไม่ถี่กว่านี้
+let careAlerts = [];
+let lastRepeatBeep = 0;
+
+function showCareAlert(alert) {
+  const i = careAlerts.findIndex((a) => a.id === alert.id);
+  if (i === -1) careAlerts.unshift(alert);
+  else careAlerts[i] = alert;
+  renderCareAlerts();
+  if (!alert.repeat) beep();
+  else if (Date.now() - lastRepeatBeep > BEEP_GAP_MS) {
+    lastRepeatBeep = Date.now();
+    beep();
+  }
 }
-document.getElementById("care-alert-done").addEventListener("click", () => {
-  careAlert.hidden = true;
-});
+
+/** รายการล่าสุดจากเซิร์ฟเวอร์ (เปิดแผง ต่อใหม่ หรือมีครูคนอื่นรับทราบ) */
+function setCareAlerts(list) {
+  const known = new Set(careAlerts.map((a) => a.id));
+  const isNew = list.some((a) => !known.has(a.id));
+  careAlerts = [...list].reverse();
+  renderCareAlerts();
+  if (isNew) beep();
+}
+
+function renderCareAlerts() {
+  const clock = (t) => new Date(t).toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit" });
+  careAlertsEl.hidden = careAlerts.length === 0;
+  document.title = careAlerts.length ? `⚠ เหตุด่วน ${careAlerts.length} เรื่อง — ${PAGE_TITLE}` : PAGE_TITLE;
+  careAlertsEl.replaceChildren(
+    ...careAlerts.map((a) => {
+      const row = document.createElement("div");
+      row.className = "quiz-alert care-alert";
+      const text = document.createElement("strong");
+      text.textContent = `จอ ${a.displayId} เวลา ${clock(a.at)}: ${a.label} — ช่วยไปดูด้วย${a.count > 1 ? ` (แจ้งซ้ำ ${a.count} ครั้ง ล่าสุด ${clock(a.lastAt)})` : ""}`;
+      const done = document.createElement("button");
+      done.type = "button";
+      done.textContent = "รับทราบ ดูแลแล้ว";
+      done.addEventListener("click", () => sendWs({ type: "care_ack", id: a.id }));
+      row.append(text, done);
+      return row;
+    })
+  );
+}
 
 document.getElementById("quiz-start-btn").addEventListener("click", () => {
   const payload = { type: "quiz_start" };

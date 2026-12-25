@@ -1,6 +1,10 @@
 // จับคำเรียกจากข้อความ (ข้อ 9.5 ก.)
 // ปรับข้อความ: ตัดช่องว่าง เครื่องหมาย ก่อนเทียบ แล้วรักษาตำแหน่งเดิมไว้เพื่อตัดคำเรียกออกจากข้อความจริง
 
+import { findName, HEARD_KRUB } from "./name-sound.js";
+
+export { findName };
+
 function normalizeWithMap(text) {
   const chars = [];
   const map = [];
@@ -45,40 +49,16 @@ function diceCoefficient(a, b) {
 const WAKE_PREFIX_WINDOW = 12; // แบบใกล้เคียง (ไม่ตรงตัว) หาเฉพาะต้นและท้ายประโยค
 const WAKE_SUFFIX_WINDOW = 8;
 
-// ---------- ชื่อ "ชลจิ" ----------
-// ตัวถอดเสียงเขียนชื่อนี้ได้หลายแบบ (ชนจิ ชลจี ชลจิต ฉลจิ chonji ...) และชื่อสั้น จึงไปซ้อนอยู่ในคำอื่นได้
-// เช่น "ชุมชนจิตอาสา" "ประชาชนจีน" "รถชนจิ้งจก" — ต้องดูตัวอักษรรอบ ๆ ด้วย ไม่ใช่แค่มีตัวหนังสือตรงกัน
-// ใช้ให้เองเมื่อคำเรียกในการตั้งค่ามี "ชลจิ"
-const NAME = "ชลจิ";
-const MARK = "[ะ-ฺๅ็-๎]"; // สระ/วรรณยุกต์ที่ต้องเกาะตัวหน้า
-const END = "(?=$|[^ก-๎]|ๆ)";
-// ตัวถัดไปขึ้นพยางค์ใหม่ (คำถัดไป) ไม่ใช่ตัวสะกดของชื่อ: "ชนจิ|นี่" ใช่ แต่ "ชนจีน" "ชนจิบ" ไม่ใช่
-const NEXT_WORD = `(?=[เแโไใ]|[ขคฉชซฝฟผพถทธยรลศสหอฮ]|ดนตรี|[กงจดตนบปมว](?:${MARK}|[อรล]))`;
-const REAL_WORD = "(?!จิต(?:อาสา|สำ|ใจ|ใต้|วิท|รกร|สาธาร|แพทย์|เวช|เภท|ศึกษา|ผิด)|จีนกลาง)";
-// "ชลจิต ห้องน้ำ" ต เป็นส่วนของชื่อ แต่ "ชลจิตอนนี้" "ชลจิตรงไหน" "ชลจิตก" ต เป็นของคำถัดไป
-const FINAL_T = `ต(?:ต์|์|ร${END}|${END}|(?=[เแโไใ]|[ขคฉชซฝฟผพถทธยศสหฮ](?!์)|[กงจดนบปมว](?:${MARK}|อ)))`;
-const JI = `จิ(?:${FINAL_T}|(?!${MARK}))`;
-const JI_LOOSE = `จ[ิี][่-๋]?(?:${END}|${NEXT_WORD})|ช[ิี][่-๋]?${END}`;
-const COMPOUND = "(?<!ประชา|เยาว|ชุม|มวล|เอก|ธารณ|ปวง|ฝูง|หมู่|สามัญ|ปุถุ|อารย|อริย|ทุร|บรรพ|วัย|วรรณ|รถ|โดน|ถูก|เดิน|วิ่ง|พุ่ง|ขับ|ขี่)";
-const NAME_RE = new RegExp(
-  "(?:(?:น้อง|นอง|ลอง|พี่|คุณ)\\s*)?(?:" +
-    `(?:ชล(?:ละ|ะ)?|ชะละ)\\s*${REAL_WORD}(?:${JI}|${JI_LOOSE})|` +
-    `${COMPOUND}(?:ชน|ชอน|โชน|ชุน|ฉล|ฉน|ซน|ซล)\\s?${REAL_WORD}(?:จิ${FINAL_T}|จ[ิี](?:${END}|${NEXT_WORD})|จ[ิี][่-๋]${END})|` +
-    "\\b(?:ch|sh|j)oh?[ln][\\s-]*(?:jee|jie|ji|chi|gi)t?\\b)",
-  "i"
-);
+const NAME = "ชลจิ"; // แบบที่ถอดเสียงเพี้ยนอยู่ใน name-sound.js ใช้เมื่อคำเรียกในการตั้งค่ามีชื่อนี้
 
-/** ตำแหน่งชื่อ "ชลจิ" (รวมแบบถอดเสียงเพี้ยน) ในข้อความ — { start, end } หรือ null */
-export function findName(text) {
-  const m = NAME_RE.exec(text);
-  return m && { start: m.index, end: m.index + m[0].length };
-}
+/** คำเรียกในการตั้งค่ามีชื่อ "ชลจิ" อยู่ไหม */
+export const usesName = (words) => (words || []).some((w) => normalize(String(w)) === NAME);
 
 const isNameForm = (word) => {
   const hit = findName(word);
   return !!hit && hit.start === 0 && hit.end === word.length;
 };
-const ATTACHED = new RegExp(`^${MARK}`);
+const ATTACHED = /^[ะ-ฺๅ็-๎]/;
 
 // พูดแค่คำพวกนี้นอกจากชื่อ = เรียกเฉย ๆ ยังไม่ได้ถาม
 const CALL_ONLY = /ๆ|เฮ้ย|เฮ้|เว้ย|โว้ย|วะ|ฮัลโหล|ฮัลโล|ไอ้|นี่|จ๋า|จ้า|จ้ะ|ครับ|คับ|ค่ะ|คะ|[\s.,!?ฯ]/g;
@@ -96,12 +76,12 @@ export function detectWakeWord(text, configuredWords, wakeMatch = 0.75) {
   if (!norm) return { matched: false };
 
   const words = configuredWords.map((w) => String(w).trim());
-  if (words.some((w) => normalize(w) === NAME)) {
+  if (usesName(words)) {
     const hit = findName(text);
     if (hit) return called(text, hit.start, hit.end, { exact: true, score: 1 }, configuredWords);
   }
   // คำที่เป็นชื่อแบบเพี้ยนอยู่แล้ว (เช่นเพิ่มจากโหมดฝึกคำเรียก) ใช้กฎด้านบนอย่างเดียว ไม่อย่างนั้น "ชุมชนจิตอาสา" จะปลุก
-  const wakeWords = words.some((w) => normalize(w) === NAME) ? words.filter((w) => !isNameForm(w)) : words;
+  const wakeWords = usesName(words) ? words.filter((w) => !isNameForm(w)) : words;
 
   let best = null; // {idx, len, exact, score}
 
@@ -147,7 +127,8 @@ export function detectWakeWord(text, configuredWords, wakeMatch = 0.75) {
 
 /** ตัดชื่อออกจากประโยค เหลือแต่คำถาม */
 function called(text, start, end, { exact, score }, configuredWords) {
-  let remainder = (text.slice(0, start) + text.slice(end)).trim();
+  let remainder = (text.slice(0, start) + text.slice(end).replace(HEARD_KRUB, "")).trim();
+  remainder = remainder.replace("เหล้านิทาน", "เล่านิทาน"); // "...จิ เล่านิทาน" ถอดเป็น "ชวนกินเหล้านิทาน"
   // ตะโกนเรียกซ้ำ ๆ "ชลจิชลจิชลจิ" → ตัดชื่อออกให้หมด
   const again = remainder ? detectWakeWord(remainder, configuredWords, 1) : null;
   if (again?.matched && again.exact) remainder = again.remainder;

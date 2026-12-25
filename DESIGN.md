@@ -196,7 +196,7 @@ VISION_URL=http://vision:8000
 | `hello` | `{role:"display", displayId:"display-1", voices:[{name,lang}]}` | เชื่อมต่อสำเร็จ (ส่งรายชื่อเสียงที่เครื่องแสดงมี ให้ผู้ควบคุมเลือก) |
 | `state` | `{state:"idle"\|"listening"\|"thinking"\|"speaking"\|"error"}` | ทุกครั้งที่สถานะเปลี่ยน |
 | `stt_interim` | `{text}` | ระหว่างกำลังถอดเสียง (เซิร์ฟเวอร์ใช้ตรวจคำเรียกให้ไว — ส่งต่อให้แผงผู้ควบคุมเฉพาะเมื่อหูเปิดแล้ว) |
-| `user_text` | `{id, text}` | ถอดเสียงได้หนึ่งประโยค (`id` = UUID ที่เครื่องแสดงสร้าง) — **ส่งทุกประโยค เซิร์ฟเวอร์เป็นคนตัดสินด่านเปิดหู** (ข้อ 9.5) |
+| `user_text` | `{id, text, alts?, busy?}` | ถอดเสียงได้หนึ่งประโยค (`id` = UUID ที่เครื่องแสดงสร้าง) — **ส่งทุกประโยค เซิร์ฟเวอร์เป็นคนตัดสินด่านเปิดหู** (ข้อ 9.5) |
 | `speech_done` | `{id}` | พูดจบ (เซิร์ฟเวอร์จดเวลาไว้ใช้ตัดสินความจำ ข้อ 9.4) |
 | `speech_error` | `{id, message}` | พูดไม่ได้ (เช่น ไม่มีเสียงไทย) |
 | *(binary)* | ภาพ JPEG หนึ่งเฟรม (≤ 64 KB) | เฉพาะช่วงที่เซิร์ฟเวอร์สั่ง `camera{enabled:true}` — ข้อความ binary บน WebSocket ใช้สำหรับภาพเท่านั้น |
@@ -209,8 +209,10 @@ VISION_URL=http://vision:8000
 | `camera` | `{enabled:boolean, fps, width, height, quality}` | เปิด/ปิดกล้อง (ค่าเริ่มต้น 2 fps, 320×240, JPEG 0.6) — เปิดเฉพาะโหมดที่มี presence |
 | `attention` | `{on:boolean, until?:number}` | หูเปิด → วงแสง "กำลังฟัง…" รอบตัวการ์ตูนจนถึง `until` / หูปิด → กลับท่ารอ + แสดง `idleHint` |
 | `thinking` | `{id}` | แสดง `thinking.png` |
-| `say` | `{id, reply, emotion, source}` | พูด + ขยับปาก + สีหน้า (`id` อาจเป็นของใหม่จากผู้ควบคุม) |
+| `say` | `{id, reply, emotion, source, alarm?}` | พูด + ขยับปาก + สีหน้า (`id` อาจเป็นของใหม่จากผู้ควบคุม) / `alarm:true` = ขึ้นจอแดงตัวหนังสือใหญ่ |
 | `stop` | `{}` | หยุดพูดทันที หุบปาก กลับ idle |
+| `alarm_clear` | `{}` | ครูกดรับทราบเหตุของจอนี้ครบแล้ว → เลิกจอแดง (ไม่มีใครกด จอแดงหายเอง 60 วินาทีหลังพูดจบ) |
+| `quiz_panel` | `{question, choices}` | จอหลุดกลางเกมแล้วกลับมา → เอาคำถามเดิมขึ้น |
 | `listening` | `{enabled:boolean}` | เปิด/ปิดการฟังทั้งหมด (ผู้ควบคุมสั่ง เช่น ช่วงมีประชุมหน้าประตู) |
 | `error` | `{id?, message}` | แสดงหน้าเศร้า + พูด `message` |
 
@@ -523,7 +525,7 @@ type Settings = {
 | `connecting` | `neutral_closed` จาง + "กำลังเชื่อมต่อ…" | ปิด |
 | `idle` | `{emotion}_closed` + ท่าหายใจ | ฟังรอ |
 | `listening` | `neutral_closed` + วงแสง (เริ่มเมื่อได้ยินเสียงคนพูด) | กำลังฟัง |
-| `thinking` | `thinking.png` | ปิด |
+| `thinking` | `thinking.png` | เปิด แต่ส่งพร้อม `busy:true` เซิร์ฟเวอร์รับเฉพาะเรื่องด่วน |
 | `speaking` | สลับ `{emotion}_open` ↔ `_closed` | ปิด (กันได้ยินเสียงตัวเอง) |
 | `error` | `sad_closed` 3 วินาที | ฟังรอ |
 

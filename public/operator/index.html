@@ -35,13 +35,14 @@
       <button class="tab-btn" data-tab="wake" type="button">ฝึกคำเรียก</button>
     </nav>
 
+    <!-- อยู่นอกแท็บ: เปิดแท็บไหนอยู่ก็ต้องเห็น -->
+    <div id="care-alerts" class="care-alerts" role="alert" hidden></div>
+    <div id="sound-banner" class="offline-banner" role="alert" hidden>เสียงเตือนยังไม่เปิด — คลิกตรงไหนก็ได้บนหน้านี้เพื่อเปิดเสียง</div>
+    <div id="offline-banner" class="offline-banner" role="alert" hidden>แผงนี้หลุดจากระบบ ตอนนี้จะไม่ได้รับแจ้งเหตุ กำลังเชื่อมต่อใหม่…</div>
+
     <section id="tab-monitor" class="tab-panel active">
       <div class="panel quiz-panel">
         <h2>เกมตอบคำถาม</h2>
-        <div id="care-alert" class="quiz-alert care-alert" role="alert" hidden>
-          <strong id="care-alert-text"></strong>
-          <button type="button" id="care-alert-done">ดูแลแล้ว</button>
-        </div>
         <div id="quiz-alert" class="quiz-alert" role="alert" hidden>
           <strong id="quiz-alert-text"></strong>
           <button type="button" id="quiz-alert-done">มอบรางวัลแล้ว</button>

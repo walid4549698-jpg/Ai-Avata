@@ -219,3 +219,10 @@ html, body {
 @media (prefers-reduced-motion: reduce) {
   #avatar, #glow { transition: none; }
 }
+
+/* ---------- จอแดงเหตุฉุกเฉิน: อ่านได้จากไกล (สีนิ่ง ไม่กะพริบ กันคนแพ้แสงวูบวาบ) ---------- */
+.alarm-title { margin: 0; font-size: clamp(2.6rem, 8vw, 8rem); font-weight: 800; line-height: 1.2; color: #ffe04a; }
+.alarm-on, .alarm-on #stage { background: #b00d18; }
+.alarm-on #avatar { width: 26vh; height: 26vh; transform: none; }
+.alarm-on .subtitle { margin: 0; max-width: 94vw; font-size: clamp(2rem, 5.2vw, 5.4rem); font-weight: 700; line-height: 1.4; text-shadow: none; visibility: visible; }
+.alarm-on #glow, .alarm-on .idle-hint { display: none; }

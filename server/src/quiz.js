@@ -72,6 +72,23 @@ export function bestHeard(displayId, candidates) {
   return candidates.find((t) => pickedChoice(t, q.bank, { exact: true })) || candidates.find((t) => pickedChoice(t, q.bank)) || null;
 }
 
+/** คำถามที่กำลังรอคำตอบ สำหรับเอากลับขึ้นจอที่หลุดไป */
+export function currentPanel(displayId) {
+  const q = getGame(displayId)?.current;
+  return q?.bank ? { question: q.question, choices: q.bank.choices } : null;
+}
+
+/** พูดแค่คำตอบของข้อนี้ ไม่มีเรื่องอื่นปน ("ไฟไหม้" ใช่ แต่ "ช่วยด้วย ไฟไหม้" ไม่ใช่) */
+export function isPlainAnswer(displayId, text) {
+  const q = getGame(displayId)?.current;
+  if (!q) return false;
+  const words = q.bank ? [...q.bank.choices, ...q.bank.accept, ...(q.bank.reject || [])] : [q.answer, ...q.accept];
+  let rest = String(text).toLowerCase().replace(/[\s.,!?]/g, "");
+  const before = rest;
+  for (const w of words.map((w) => String(w).toLowerCase().replace(/\s/g, "")).filter(Boolean).sort((a, b) => b.length - a.length)) rest = rest.replaceAll(w, "");
+  return rest !== before && /^(?:ตอบ|คำตอบ|คือ|ว่า|ข้อ|ที่|[0-9๐-๙]|หนึ่ง|สอง|สาม|สี่|น่าจะ|เป็น|ใช่|ไหม|มั้ย|มั้ง|เรื่อง|ก็|อ่ะ|นะ|ชลจิ|ครับ|คับ|ค่ะ|คะ|ผม|หนู|ฉัน|เลือก|เอา|เอ่อ|อืม)*$/.test(rest);
+}
+
 export function status(displayId) {
   const g = getGame(displayId);
   if (!g) return null;
@@ -416,4 +433,4 @@ export function _resetAll() {
   recentSources.length = 0;
 }
 
-export default { isActive, isAwaitingAnswer, isStartRequest, start, handle, end, status, knowledgeChunks, phrases, bestHeard };
+export default { isActive, isAwaitingAnswer, isStartRequest, start, handle, end, status, knowledgeChunks, phrases, bestHeard, currentPanel, isPlainAnswer };

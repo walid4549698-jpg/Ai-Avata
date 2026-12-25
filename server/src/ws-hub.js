@@ -2,7 +2,8 @@
 import { v4 as uuid } from "uuid";
 import config from "./config.js";
 import * as gate from "./gate.js";
-import { detectWakeWord } from "./wakeword.js";
+import { detectWakeWord, usesName } from "./wakeword.js";
+import { nameWasDropped } from "./name-sound.js";
 import * as presenceMod from "./presence.js";
 import * as memory from "./memory.js";
 import * as brain from "./brain.js";
@@ -12,20 +13,29 @@ import { readScript } from "./store/scripts.js";
 import { saveSettings, validatePartialSettings, EMOTIONS } from "./store/settings.js";
 import { logEvent } from "./logger.js";
 import { audioFor } from "./tts.js";
+import { createCareAlerts } from "./care-alerts.js";
+import { pinGuard } from "./pin-guard.js";
 
 const MAX_TEXT_BYTES = 64 * 1024;
 const MAX_FRAME_BYTES = 64 * 1024;
+const MAX_INTERIMS = 30; // ชื่ออยู่ต้นหรือท้ายประโยค เก็บแค่พอหาชื่อ
 const MAX_USER_TEXT_CHARS = 500;
-const ALERT_GAP_MS = 60 * 1000; // เรื่องเดิมจากจอเดิมไม่แจ้งผู้ควบคุมซ้ำถี่กว่านี้ (กันคนแกล้งพูดรัว)
+const URGENT_HOLD_MS = 12 * 1000; // กำลังพูดเรื่องด่วน คำทักทายอัตโนมัติห้ามแทรก
+const DISPLAY_GRACE_MS = 15 * 1000; // จอหลุดนานเท่านี้ = จบเกมที่ค้าง
+const REMIND_MS = 10 * 1000; // เตือนซ้ำทุกเท่านี้จนกว่าครูจะกดรับทราบ
+const MAX_DISPLAYS = 50; // เกินนี้ลืมจอที่ออฟไลน์นานสุด
+const MAX_DISPLAY_ID = 40;
+const QUIZ_SPEAK_MIN_MS = 700;
 const VALID_DISPLAY_STATES = ["connecting", "idle", "listening", "thinking", "speaking", "error"];
 
 function needsPresence(mode) {
   return mode === "presence" || mode === "presence+wakeword";
 }
 
-export function createHub({ getSettings, setSettings }) {
+export function createHub({ getSettings, setSettings, remindMs = REMIND_MS }) {
   const displays = new Map(); // displayId -> doc
   const operators = new Set();
+  const care = createCareAlerts();
   const abortControllers = new Map(); // displayId -> AbortController (ไม่ได้ใช้ fetch abort จริงจัง แต่ไว้ตัดการประมวลผลค้าง)
   const wakeTraining = { enabled: false, timer: null, until: null };
 
@@ -94,6 +104,29 @@ export function createHub({ getSettings, setSettings }) {
     send(doc.ws, "camera", cameraPayload(s));
     send(doc.ws, "attention", attentionPayload(doc.gateState));
     send(doc.ws, "listening", { enabled: doc.listening !== false });
+    // จอหลุดกลางเกมแล้วกลับมา: เอาคำถามกลับขึ้นจอ ไม่มีเกมแล้วก็เอาตัวเลือกที่ค้างออก
+    const panel = quiz.currentPanel(doc.displayId);
+    if (panel) {
+      gate.openEar(doc.gateState, (s.quizAnswerSec ?? 20) * 1000);
+      send(doc.ws, "quiz_panel", panel);
+      send(doc.ws, "attention", attentionPayload(doc.gateState));
+    } else send(doc.ws, "quiz_clear", {});
+  }
+
+  /** จอออฟไลน์ที่ค้างอยู่ไม่ให้สะสมไม่รู้จบ */
+  function pruneDisplays() {
+    for (const [id, d] of displays) {
+      if (displays.size <= MAX_DISPLAYS) return;
+      if (d.sockets.size === 0) displays.delete(id);
+    }
+  }
+
+  /** ทิ้งงานที่กำลังคิดค้างอยู่ (คำตอบทั่วไปและตาของเกม) ไม่ให้พูดตามมาทีหลัง */
+  function dropPending(doc) {
+    const prev = abortControllers.get(doc.displayId);
+    if (prev) prev.aborted = true;
+    doc.turn = (doc.turn || 0) + 1;
+    doc.quizBusy = false;
   }
 
   /** เรียกจาก REST เมื่อ settings เปลี่ยน: กระจาย config/camera/attention/settings ใหม่ */
@@ -119,6 +152,7 @@ export function createHub({ getSettings, setSettings }) {
         gateState: gate.createGateState(),
         listening: true,
         speaking: false,
+        sockets: new Set(),
         lastVisionOk: presenceMod.getPresence(displayId).visionOk,
       };
       displays.set(displayId, doc);
@@ -126,6 +160,9 @@ export function createHub({ getSettings, setSettings }) {
       doc.ws = ws;
       if (voices) doc.voices = voices;
     }
+    doc.sockets.add(ws);
+    clearTimeout(doc.graceTimer);
+    pruneDisplays();
     return doc;
   }
 
@@ -184,6 +221,8 @@ export function createHub({ getSettings, setSettings }) {
           at: Date.now(),
         });
       }
+      await new Promise(setImmediate); // ข้อความมารัว ๆ ตอบเฉพาะอันล่าสุด ไม่ส่งทุกอันให้เอไอคิด
+      if (controller.aborted) return;
       const result = await brain.answerQuestion({ text, settings: s, history });
       if (controller.aborted) return;
       if (!result.error) memory.commitTurn(doc.displayId, { question: text, answer: result.reply, entryId: result.entryId }, s);
@@ -217,13 +256,32 @@ export function createHub({ getSettings, setSettings }) {
     }
   }
 
-  /** เรื่องฉุกเฉินที่กำหนดไว้ (เจ็บป่วย ไฟไหม้ ถูกทำร้าย ฯลฯ) ตอบได้แม้ไม่ได้เรียกชื่อ — คืน true ถ้าตอบแล้ว */
-  function answeredUrgent(doc, id, text, s) {
-    if (quiz.bestHeard(doc.displayId, [text])) return false; // คำตอบของเกมที่บังเอิญเป็นคำอันตราย เช่น "ไฟไหม้"
-    const g = guard.check(text, { game: s.quizEnabled !== false, playing: quiz.isActive(doc.displayId) });
-    if (!g?.urgent) return false;
-    const prev = abortControllers.get(doc.displayId);
-    if (prev) prev.aborted = true;
+  /**
+   * เรื่องฉุกเฉิน (เจ็บป่วย ไฟไหม้ ถูกทำร้าย ฯลฯ) มาก่อนทุกอย่าง: ตอบได้แม้ไม่ได้เรียกชื่อ กำลังเล่นเกม หรือกำลังคิดอยู่
+   * ดูทุกแบบที่ตัวถอดเสียงเดามา — คืน true ถ้าตอบแล้ว
+   */
+  function answeredUrgent(doc, id, heard, s, busy) {
+    const playing = quiz.isActive(doc.displayId);
+    let g = null;
+    const text = heard.find((t) => {
+      if (playing && quiz.isPlainAnswer(doc.displayId, t)) return false; // คำตอบของเกมที่บังเอิญเป็นคำอันตราย เช่น "ไฟไหม้"
+      g = guard.check(t, { game: s.quizEnabled !== false, playing });
+      return !!g?.urgent;
+    });
+    if (text === undefined) return false;
+    // ร้องซ้ำระหว่างที่คำเตือนกำลังจะพูด: แจ้งครูเพิ่ม แต่ไม่เริ่มพูดใหม่ ไม่อย่างนั้นพูดไม่จบสักที
+    if (busy && doc.urgentKind === g.kind && Date.now() < (doc.urgentUntil || 0)) {
+      careAlert(doc, g.kind, g.label);
+      return true;
+    }
+    doc.urgentKind = g.kind;
+    dropPending(doc);
+    doc.calledAt = 0;
+    doc.awaitingAsk = false;
+    doc.heardAt = 0;
+    doc.interims = [];
+    doc.urgentUntil = Date.now() + URGENT_HOLD_MS;
+    if (gate.needsWakeword(effectiveSettingsFor(doc.displayId).listenGate)) gate.rest(doc.gateState);
     broadcastOperators("event", { displayId: doc.displayId, kind: "user_text", text, at: Date.now() });
     sayGuard(doc, id, text, g);
     return true;
@@ -231,8 +289,8 @@ export function createHub({ getSettings, setSettings }) {
 
   /** ตอบด้วยประโยคที่เขียนไว้ (ด่า ลามก เรื่องอันตราย ฯลฯ) — เรื่องด่วนแจ้งผู้ควบคุมให้ไปดูแลด้วย */
   function sayGuard(doc, id, text, g) {
-    if (g.urgent && quiz.end(doc.displayId)) broadcastQuiz(doc.displayId, "stopped"); // เรื่องด่วนสำคัญกว่าเกม
-    send(doc.ws, "say", { id, reply: g.reply, subtitle: g.subtitle, emotion: g.emotion, source: "guard", audio: audioFor(g.reply) });
+    if (g.urgent && quiz.end(doc.displayId)) broadcastQuiz(doc.displayId, "urgent"); // เรื่องด่วนสำคัญกว่าเกม
+    send(doc.ws, "say", { id, reply: g.reply, subtitle: g.subtitle, emotion: g.emotion, source: "guard", alarm: g.alarm, audio: audioFor(g.reply) });
     broadcastOperators("event", { displayId: doc.displayId, kind: "say", text: g.subtitle, emotion: g.emotion, source: `guard:${g.kind}`, at: Date.now() });
     // เรื่องที่เด็กเล่าให้ฟังไม่เก็บลงไฟล์ บันทึกแค่หมวด
     logEvent({ displayId: doc.displayId, kind: "guard", text: g.urgent ? `(${g.label})` : text, reply: g.subtitle, source: `guard:${g.kind}` });
@@ -241,16 +299,15 @@ export function createHub({ getSettings, setSettings }) {
 
   /** แจ้งแผงผู้ควบคุมและหน้าต่างเปิดระบบ ให้คนไปดูแล */
   function careAlert(doc, kind, label) {
-    const alerts = (doc.alerts ??= {});
-    if (Date.now() - (alerts[kind] ?? 0) < ALERT_GAP_MS) return;
-    alerts[kind] = Date.now();
+    const alert = care.raise(doc.displayId, kind, label);
+    broadcastOperators("care_alert", alert);
+    if (alert.repeat) return; // เรื่องเดิมที่ยังไม่มีใครรับทราบ: แผงนับเพิ่มและเตือนซ้ำเอง
     broadcastOperators("event", { displayId: doc.displayId, kind: "care_alert", text: `${label} — ช่วยไปดูที่จอนี้ด้วย`, at: Date.now() });
-    broadcastOperators("care_alert", { displayId: doc.displayId, label, at: Date.now() });
     console.log(`\x07\n  [แจ้งเตือน] *** จอ ${doc.displayId}: ${label} — ช่วยไปดูด้วย ***\n`);
   }
 
   function broadcastQuiz(displayId, outcome) {
-    if (outcome === "stopped" || outcome === "left") {
+    if (outcome === "stopped" || outcome === "left" || outcome === "urgent") {
       const d = displays.get(displayId);
       if (d) send(d.ws, "quiz_clear", {});
     }
@@ -272,19 +329,26 @@ export function createHub({ getSettings, setSettings }) {
   async function handleQuiz(doc, id, text, s, aside) {
     if (doc.quizBusy) return; // พูดรัวซ้อนกันระหว่างตรวจคำตอบ — ไม่นับเป็นคำตอบของสองข้อ
     doc.quizBusy = true;
+    const turn = (doc.turn = (doc.turn || 0) + 1);
     try {
-      await playQuizTurn(doc, id, text, s, aside);
+      await playQuizTurn(doc, id, text, s, aside, turn);
     } finally {
-      doc.quizBusy = false;
+      if (doc.turn === turn) doc.quizBusy = false;
     }
   }
 
-  async function playQuizTurn(doc, id, text, s, aside) {
+  async function playQuizTurn(doc, id, text, s, aside, turn) {
     const answerChat = async (t) => (await brain.answerQuestion({ text: t, settings: s })).reply;
     const result = quiz.isActive(doc.displayId)
       ? await quiz.handle(doc.displayId, text, s, { answerChat, aside })
       : await quiz.start(doc.displayId, s);
+    if (doc.turn !== turn) {
+      // ระหว่างที่เอไอคิด เกิดเหตุด่วนหรือเกมถูกสั่งจบ — ห้ามพูดทับ และห้ามเริ่มเกมค้างไว้
+      if (result?.outcome === "start" && !doc.quizBusy) quiz.end(doc.displayId);
+      return;
+    }
     if (!result) return;
+    doc.quizSaidAt = Date.now();
     send(doc.ws, "say", { id, reply: result.reply, emotion: result.emotion, source: "quiz", subtitle: result.subtitle, quiz: result.panel, audio: audioFor(result.segments ?? result.reply) });
     broadcastOperators("event", {
       displayId: doc.displayId,
@@ -330,23 +394,32 @@ export function createHub({ getSettings, setSettings }) {
     const first = clip(data.text);
     if (!first.trim()) return;
     const alts = (Array.isArray(data.alts) ? data.alts : []).slice(0, 5).map(clip).filter((t) => t.trim());
-    const text = chooseHeard(doc, first, alts, settings());
-    const id = data.id || uuid();
+    let text = chooseHeard(doc, first, alts, settings());
+    const id = typeof data.id === "string" && data.id ? data.id : uuid();
     const s = settings();
 
     if (wakeTraining.enabled) {
       broadcastOperators("raw_heard", { displayId: doc.displayId, text, at: Date.now() });
     }
 
+    if (answeredUrgent(doc, id, [String(data.text).slice(0, 4000), ...alts], s, !!data.busy)) return broadcastDisplays();
+    if (data.busy) return; // ชลจิกำลังคิดอยู่ ช่วงนี้รับเฉพาะเรื่องด่วน
+    // คำถามใหม่เพิ่งเริ่มพูด ยังไม่มีใครตอบทัน = เศษของคำตอบก่อนหน้า
+    if (quiz.isActive(doc.displayId) && Date.now() - (doc.quizSaidAt || 0) < QUIZ_SPEAK_MIN_MS) return;
+
     const startedAt = heardSince(doc);
+    // ได้ยินชื่อระหว่างพูด แต่ตัวถอดเสียงตัดชื่อทิ้งตอนสรุปประโยค — ใส่ชื่อคืน ไม่อย่างนั้นเรียกแล้วเงียบ
+    if (doc.heardAt && !gate.isEarOpen(doc.gateState) && usesName(s.wakeWords) && !detectWakeWord(text, s.wakeWords, s.wakeMatch).matched && nameWasDropped(doc.interims || [], text)) {
+      text = `ชลจิ ${text}`;
+    }
     doc.heardAt = 0;
+    doc.interims = [];
     const present = presenceMod.getPresence(doc.displayId).present;
     const gateSettings = effectiveSettingsFor(doc.displayId);
     const decision = gate.decide(doc.gateState, { text, isFinal: true, settings: gateSettings, present });
     broadcastDisplays();
 
     if (decision.action === "discard") {
-      if (answeredUrgent(doc, id, text, s)) return;
       // เพิ่งคุยกันแต่ประโยคนี้ไม่ได้เรียกชื่อ — ไม่ตอบ แค่บอกบนจอให้เรียกชื่อก่อน
       if (gate.closedRecently(doc.gateState)) send(doc.ws, "call_first", {});
       return;
@@ -379,9 +452,12 @@ export function createHub({ getSettings, setSettings }) {
 
   function handleInterim(doc, data) {
     const text = typeof data.text === "string" ? data.text : "";
-    if (!text) return;
-    doc.heardAt = heardSince(doc);
+    if (!text || data.busy) return;
+    const since = heardSince(doc);
+    if (since !== doc.heardAt) doc.interims = []; // เริ่มประโยคใหม่
+    doc.heardAt = since;
     doc.heardLast = Date.now();
+    if (doc.interims.length < MAX_INTERIMS) doc.interims.push(text.slice(0, 60));
     const present = presenceMod.getPresence(doc.displayId).present;
     const decision = gate.decide(doc.gateState, { text, isFinal: false, settings: effectiveSettingsFor(doc.displayId), present });
     if (decision.action !== "discard") {
@@ -401,7 +477,7 @@ export function createHub({ getSettings, setSettings }) {
     if (!result) return;
     if (result.changed) {
       if (result.present) {
-        if (s.presenceGreet) {
+        if (s.presenceGreet && Date.now() > (doc.urgentUntil || 0)) {
           const id = uuid();
           send(doc.ws, "say", { id, reply: s.greeting, emotion: s.greetingEmotion, source: "greeting", audio: audioFor(s.greeting) });
           broadcastOperators("event", { displayId: doc.displayId, kind: "say", text: s.greeting, emotion: s.greetingEmotion, source: "greeting", at: Date.now() });
@@ -450,7 +526,10 @@ export function createHub({ getSettings, setSettings }) {
         break;
       }
       case "stop":
-        for (const doc of targetDisplays(data.displayId)) send(doc.ws, "stop", {});
+        for (const doc of targetDisplays(data.displayId)) {
+          if (!quiz.isActive(doc.displayId)) dropPending(doc); // ไม่ให้คำตอบที่กำลังคิดอยู่พูดตามมาหลังกดหยุด
+          send(doc.ws, "stop", {});
+        }
         break;
       case "set_listening":
         for (const doc of targetDisplays(data.displayId)) {
@@ -472,7 +551,11 @@ export function createHub({ getSettings, setSettings }) {
         }
         const s = { ...settings(), mode: data.mode };
         setSettings(s);
-        saveSettings(s);
+        try {
+          saveSettings(s);
+        } catch {
+          send(ws, "error", { message: "เปลี่ยนโหมดแล้ว แต่บันทึกลงเครื่องไม่ได้ เปิดระบบใหม่ค่าจะกลับเป็นเดิม" });
+        }
         broadcastSettingsChanged();
         break;
       }
@@ -497,9 +580,22 @@ export function createHub({ getSettings, setSettings }) {
       }
       case "quiz_stop":
         for (const doc of targetDisplays(data.displayId)) {
-          if (quiz.end(doc.displayId)) broadcastQuiz(doc.displayId, "stopped");
+          if (!quiz.end(doc.displayId) && !doc.quizBusy) continue;
+          if (doc.quizBusy) send(doc.ws, "stop", {}); // เอไอกำลังตรวจคำตอบอยู่ — ไม่ให้จอค้างท่าคิด
+          dropPending(doc);
+          broadcastQuiz(doc.displayId, "stopped");
         }
         break;
+      case "care_ack": {
+        const alert = care.ack(data.id);
+        if (alert) {
+          broadcastOperators("event", { displayId: alert.displayId, kind: "care_done", text: alert.label, at: Date.now() });
+          const d = displays.get(alert.displayId);
+          if (d && !care.list().some((a) => a.displayId === alert.displayId)) send(d.ws, "alarm_clear", {}); // ครูมาแล้ว เลิกจอแดง
+        }
+        broadcastOperators("care_list", { alerts: care.list() }); // ทุกแผงเห็นตรงกันว่ามีคนรับเรื่องแล้ว
+        break;
+      }
       case "wake_training": {
         wakeTraining.enabled = !!data.enabled;
         if (wakeTraining.timer) clearTimeout(wakeTraining.timer);
@@ -522,13 +618,22 @@ export function createHub({ getSettings, setSettings }) {
   }
 
   function attach(wss) {
-    wss.on("connection", (ws) => {
-      ws.isAlive = true;
+    wss.on("error", () => {});
+    wss.on("connection", (ws, req) => {
+      ws.ip = req?.socket?.remoteAddress || "";
+      ws.on("error", () => {}); // เฟรมเสียจากเน็ตหรือคนแกล้ง: ปิดเฉพาะเครื่องนั้น (ไม่ดักไว้ เซิร์ฟเวอร์ล้มทั้งระบบ)
       ws.on("message", (raw, isBinary) => {
+        try {
+          onMessage(raw, isBinary);
+        } catch (err) {
+          console.error("  [ข้อความผิดรูปแบบ]", err?.message);
+        }
+      });
+      const onMessage = (raw, isBinary) => {
         if (isBinary) {
           if (ws.role === "display" && ws.displayId) {
             const doc = displays.get(ws.displayId);
-            if (doc) handleBinaryFrame(doc, raw);
+            if (doc) handleBinaryFrame(doc, raw).catch(() => {});
           }
           return;
         }
@@ -543,15 +648,16 @@ export function createHub({ getSettings, setSettings }) {
 
         if (data.type === "hello") {
           if (data.role === "display") {
-            const displayId = typeof data.displayId === "string" && data.displayId ? data.displayId : "display-1";
+            const displayId = (typeof data.displayId === "string" && data.displayId.slice(0, MAX_DISPLAY_ID)) || "display-1";
+            if (ws.displayId && ws.displayId !== displayId) displays.get(ws.displayId)?.sockets.delete(ws);
             ws.role = "display";
             ws.displayId = displayId;
-            const doc = getOrCreateDisplay(ws, displayId, data.voices);
+            const doc = getOrCreateDisplay(ws, displayId, Array.isArray(data.voices) ? data.voices.slice(0, 300) : []);
             sendInitialToDisplay(doc);
             broadcastDisplays();
           } else if (data.role === "operator") {
-            if (data.pin !== config.operatorPin) {
-              send(ws, "error", { message: "รหัส PIN ไม่ถูกต้อง" });
+            if (!pinGuard.check(ws.ip, data.pin)) {
+              send(ws, "error", { message: pinGuard.blocked(ws.ip) ? "ใส่รหัสผิดหลายครั้ง รอ 1 นาทีแล้วลองใหม่" : "รหัส PIN ไม่ถูกต้อง" });
               ws.close(4001, "invalid pin");
               return;
             }
@@ -559,6 +665,7 @@ export function createHub({ getSettings, setSettings }) {
             operators.add(ws);
             send(ws, "hello_ok", { settings: settings() });
             send(ws, "displays", { displays: displaysSummary() });
+            send(ws, "care_list", { alerts: care.list() }); // เหตุที่ยังไม่มีใครรับทราบ
           }
           return;
         }
@@ -566,6 +673,7 @@ export function createHub({ getSettings, setSettings }) {
         if (ws.role === "display" && ws.displayId) {
           const doc = displays.get(ws.displayId);
           if (!doc) return;
+          doc.ws = ws; // เปิดจอชื่อเดียวกันสองเครื่อง: ตอบเครื่องที่กำลังพูด
           switch (data.type) {
             case "state":
               if (!VALID_DISPLAY_STATES.includes(data.state)) break;
@@ -579,8 +687,13 @@ export function createHub({ getSettings, setSettings }) {
             case "user_text":
               handleUserText(doc, data);
               break;
+            case "speech_error":
+              broadcastOperators("event", { displayId: doc.displayId, kind: "error", text: String(data.message ?? "").slice(0, 300), at: Date.now() });
+            // เสียงพูดมีปัญหาก็ต้องเดินต่อเหมือนพูดจบ ไม่อย่างนั้นเกมค้างไม่เปิดหูรอคำตอบ
+            // falls through
             case "speech_done":
               memory.noteSpeechDone(doc.displayId);
+              doc.quizSaidAt = 0;
               // ระหว่างเกม เปิดหูรอคำตอบนานขึ้น ผู้เล่นตอบได้เลยโดยไม่ต้องเรียกชื่อชลจิก่อน
               if (quiz.isAwaitingAnswer(doc.displayId)) gate.openEar(doc.gateState, (settings().quizAnswerSec ?? 20) * 1000);
               else if (doc.awaitingAsk) gate.openBareAckWindow(doc.gateState); // เพิ่งตอบรับการเรียก รอฟังคำถาม
@@ -597,9 +710,6 @@ export function createHub({ getSettings, setSettings }) {
                 console.warn(`  [จอ ${doc.displayId}] รับเสียงไม่ได้: ${why}`);
               }
               break;
-            case "speech_error":
-              broadcastOperators("event", { displayId: doc.displayId, kind: "error", text: data.message, at: Date.now() });
-              break;
             default:
               break;
           }
@@ -609,16 +719,44 @@ export function createHub({ getSettings, setSettings }) {
         if (ws.role === "operator") {
           handleOperatorMessage(ws, data);
         }
-      });
+      };
 
       ws.on("close", () => {
         operators.delete(ws);
         if (ws.role === "display" && ws.displayId) {
+          const doc = displays.get(ws.displayId);
+          if (doc) displayClosed(doc, ws);
           broadcastDisplays();
         }
       });
     });
   }
+
+  function displayClosed(doc, ws) {
+    doc.sockets.delete(ws);
+    if (doc.sockets.size > 0) {
+      if (doc.ws === ws) doc.ws = [...doc.sockets].at(-1);
+      return;
+    }
+    clearTimeout(doc.graceTimer);
+    doc.graceTimer = setTimeout(() => {
+      if (doc.sockets.size === 0 && quiz.end(doc.displayId)) {
+        dropPending(doc);
+        broadcastQuiz(doc.displayId, "left");
+      }
+    }, DISPLAY_GRACE_MS);
+    doc.graceTimer.unref?.();
+    pruneDisplays();
+  }
+
+  // เตือนซ้ำจนกว่าครูจะกดรับทราบ — สั่งจากเซิร์ฟเวอร์ เพราะ Chrome หน่วงตัวจับเวลาของแท็บที่ไม่ได้เปิดดูอยู่
+  const remindTimer = setInterval(() => {
+    const waiting = care.list().length;
+    if (!waiting) return;
+    broadcastOperators("care_remind", { waiting, at: Date.now() });
+    process.stdout.write("\x07"); // เสียงเตือนที่หน้าต่างเปิดระบบ
+  }, remindMs);
+  remindTimer.unref?.();
 
   // ตรวจทุก ~2 วิว่า visionOk ของแต่ละเครื่องแสดงเปลี่ยนไปหรือไม่ (เช่น ไม่มีเฟรมส่งมาเกิน 5 วิ
   // ทำให้ค่า visionOk เปลี่ยนจาก true -> false โดยไม่มี event อื่นมากระตุ้นการ broadcast)

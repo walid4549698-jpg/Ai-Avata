@@ -14,6 +14,7 @@ const displayId = params.get("id") || "display-1";
 
 const avatarEl = document.getElementById("avatar");
 const subtitleEl = document.getElementById("subtitle");
+const alarmTitleEl = document.getElementById("alarm-title");
 const idleHintEl = document.getElementById("idle-hint");
 const quizHintEl = document.getElementById("quiz-hint");
 const sttProblem = document.getElementById("stt-problem");
@@ -88,7 +89,8 @@ function updateMic() {
     return;
   }
   listeningOffBanner.hidden = true;
-  if (phase === "thinking" || phase === "speaking" || micBusy) {
+  // ตอนคิดยังเปิดไมค์ไว้ (ชลจิเงียบอยู่) เซิร์ฟเวอร์รับเฉพาะเรื่องด่วน — ตอนพูดต้องปิด ไม่อย่างนั้นได้ยินเสียงตัวเอง
+  if (phase === "speaking" || micBusy) {
     stt.stop();
   } else {
     stt.start();
@@ -97,6 +99,11 @@ function updateMic() {
 
 function setPhase(next) {
   const changed = phase !== next;
+  if (phase === "thinking" && next === "speaking") {
+    // กำลังมีคนพูดค้างอยู่ตอนชลจิเริ่มพูด: ส่งเท่าที่ได้ยินไปก่อนปิดไมค์ เผื่อเป็นเรื่องด่วน
+    const heard = stt.unsent();
+    if (heard) ws.send({ type: "user_text", id: uuid(), text: heard, busy: true });
+  }
   phase = next;
   updateMic();
   render();
@@ -174,7 +181,7 @@ let callFirstTimer = null;
 
 /** แสดงข้อความที่กำลังได้ยิน เฉพาะตอนกำลังคุยกับชลจิ (ไม่แสดงเสียงคนเดินผ่าน) */
 function showHeard(text) {
-  if (attentionOn && phase === "listening") subtitleEl.textContent = `“${text}”`;
+  if (attentionOn && phase === "listening" && !isAlarm()) subtitleEl.textContent = `“${text}”`;
 }
 
 let attentionTimer = null;
@@ -186,7 +193,7 @@ function armAttentionTimer(ms) {
   attentionTimer = setTimeout(() => {
     attentionOn = false;
     if (phase !== "listening") return;
-    subtitleEl.textContent = "";
+    if (!isAlarm()) subtitleEl.textContent = "";
     setPhase("idle");
   }, ms);
 }
@@ -199,11 +206,40 @@ function showCallFirst() {
 }
 
 function handleThinking() {
-  subtitleEl.textContent = "";
+  if (!isAlarm()) subtitleEl.textContent = "";
   setPhase("thinking");
 }
 
+// ---------- จอแดงเหตุฉุกเฉิน ----------
+const ALARM_MS = 60 * 1000; // ไม่มีครูกดรับทราบ อยู่ต่อเท่านี้หลังพูดจบ
+let alarmTimer = null;
+
+function showAlarm(text) {
+  clearTimeout(alarmTimer);
+  hideQuizPanel();
+  document.body.classList.add("alarm-on");
+  alarmTitleEl.hidden = false;
+  subtitleEl.textContent = text; // ขึ้นข้อความทันที ไม่รอเสียง
+}
+
+function hideAlarm() {
+  clearTimeout(alarmTimer);
+  if (!isAlarm()) return;
+  document.body.classList.remove("alarm-on");
+  alarmTitleEl.hidden = true;
+  if (phase !== "speaking") subtitleEl.textContent = "";
+}
+
+const isAlarm = () => document.body.classList.contains("alarm-on");
+
+function armAlarmTimer() {
+  clearTimeout(alarmTimer);
+  if (isAlarm()) alarmTimer = setTimeout(hideAlarm, ALARM_MS);
+}
+
 function handleSay(msg) {
+  if (msg.alarm) showAlarm(msg.subtitle || msg.reply || "");
+  else hideAlarm();
   currentEmotion = normalizeEmotion(msg.emotion);
   const startSpeaking = () => {
     subtitleEl.textContent = msg.subtitle || msg.reply || "";
@@ -226,6 +262,7 @@ function handleSay(msg) {
       onDone: (id) => {
         ws.send({ type: "speech_done", id });
         armQuizPanelTimer();
+        armAlarmTimer();
         setMouth(false);
         setPhase(attentionOn ? "listening" : "idle");
         onSpeechEnded();
@@ -234,6 +271,7 @@ function handleSay(msg) {
       onError: (id, message) => {
         ws.send({ type: "speech_error", id, message });
         armQuizPanelTimer();
+        armAlarmTimer();
         setMouth(false);
         setPhase(attentionOn ? "listening" : "idle");
         onSpeechEnded();
@@ -245,6 +283,7 @@ function handleSay(msg) {
 
 function handleStop() {
   tts.stop();
+  hideAlarm();
   subtitleEl.textContent = "";
   setMouth(false);
   onSpeechEnded();
@@ -324,6 +363,15 @@ function handleMessage(msg) {
     case "call_first":
       showCallFirst();
       break;
+    case "quiz_panel": // จอหลุดกลางเกมแล้วกลับมา: เอาคำถามเดิมขึ้นให้ตอบต่อ
+      if (Array.isArray(msg.choices)) {
+        showQuizPanel(msg);
+        armQuizPanelTimer();
+      }
+      break;
+    case "alarm_clear": // ครูกดรับทราบแล้ว
+      hideAlarm();
+      break;
     case "quiz_clear":
       hideQuizPanel();
       break;
@@ -374,11 +422,11 @@ function boot() {
   stt.init({
     onFinal: (text, alts) => {
       showHeard(text);
-      ws.send({ type: "user_text", id: uuid(), text, alts });
+      ws.send({ type: "user_text", id: uuid(), text, alts, busy: phase === "thinking" });
     },
     onInterim: (text) => {
       showHeard(text);
-      ws.send({ type: "stt_interim", text });
+      ws.send({ type: "stt_interim", text, busy: phase === "thinking" });
     },
     onProblem: (kind) => {
       sttProblem.hidden = !kind;

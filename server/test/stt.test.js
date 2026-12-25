@@ -1,6 +1,8 @@
 // ตัวรับเสียงฝั่งจอ (public/display/stt.js) กับตัวถอดเสียงจำลอง — ประโยคที่พูดแล้วต้องไม่หาย
 import { test, beforeEach, after } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import { detectWakeWord } from "../src/wakeword.js";
 
 let rec = null; // ตัวถอดเสียงจำลองตัวล่าสุด
 class FakeRecognition {
@@ -130,5 +132,18 @@ test("ชื่อที่ถอดเสียงเพี้ยนก็ร�
     finals = [];
     rec.say(t, true);
     assert.deepEqual(finals, [t]);
+  }
+});
+
+test("ชื่อเพี้ยนทุกแบบที่ Chrome เคยถอดได้ เมื่อเรียกเฉย ๆ -> รอฟังคำถามต่อ", () => {
+  const { called } = JSON.parse(fs.readFileSync(new URL("./fixtures/chrome-heard.json", import.meta.url), "utf8"));
+  const bare = called.filter((t) => detectWakeWord(t, ["ชลจิ"], 0.75).bare);
+  assert.ok(bare.length > 40);
+  for (const name of [...bare, "จนถึง", "ชนที่", "ชวนที่"]) {
+    finals = [];
+    rec.say(name, true);
+    assert.deepEqual(finals, [], name);
+    rec.say("ห้องน้ำอยู่ไหน", true);
+    assert.deepEqual(finals, [`${name} ห้องน้ำอยู่ไหน`]);
   }
 });

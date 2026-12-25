@@ -37,6 +37,7 @@ import { loadIndex } from "./rag/vector-store.js";
 import { checkHealth } from "./llm.js";
 import { answerQuestion } from "./brain.js";
 import { cleanupOldLogs } from "./logger.js";
+import { pinGuard } from "./pin-guard.js";
 
 // ตั้งค่าในหน่วยความจำ (เปลี่ยนได้ผ่าน REST/WS แล้วบันทึกลงดิสก์)
 let settings = loadSettings();
@@ -71,7 +72,8 @@ function errorBody(error, message, details) {
 
 function requirePin(req, res, next) {
   const pin = req.header("X-Operator-Pin");
-  if (pin !== config.operatorPin) {
+  if (pinGuard.blocked(req.ip)) return res.status(429).json(errorBody("too_many_tries", "ใส่รหัสผิดหลายครั้ง รอ 1 นาทีแล้วลองใหม่"));
+  if (!pinGuard.check(req.ip, pin)) {
     return res.status(401).json(errorBody("unauthorized", "รหัส PIN ไม่ถูกต้องหรือไม่ได้ส่งมา"));
   }
   next();
@@ -225,8 +227,23 @@ app.use((req, res) => {
   res.status(404).json(errorBody("not_found", "ไม่พบเส้นทางนี้"));
 });
 
+// ข้อมูลเสียหรือเขียนไฟล์ไม่ได้: ตอบสั้น ๆ ไม่ส่งที่อยู่ไฟล์ในเครื่องออกไป
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
+  const bad = err.status >= 400 && err.status < 500;
+  if (!bad) console.error("  [ผิดพลาด]", err.message);
+  res.status(bad ? err.status : 500).json(bad ? errorBody("invalid_request", "ข้อมูลที่ส่งมาไม่ถูกต้อง") : errorBody("server_error", "เครื่องเซิร์ฟเวอร์ทำรายการนี้ไม่สำเร็จ"));
+});
+
+// ข้อผิดพลาดที่ไม่มีใครดัก: จดไว้แล้วทำงานต่อ ชลจิต้องไม่หายไปทั้งจอเพราะข้อความเดียว (เปิดพอร์ตไม่ได้ = จบจริง)
+process.on("uncaughtException", (err) => {
+  console.error("  [ผิดพลาดที่ไม่คาดคิด]", err);
+  if (err?.syscall === "listen") process.exit(1);
+});
+process.on("unhandledRejection", (err) => console.error("  [ผิดพลาดที่ไม่คาดคิด]", err));
+
 const server = http.createServer(app);
-const wss = new WebSocketServer({ server, path: "/ws" });
+const wss = new WebSocketServer({ server, path: "/ws", maxPayload: 256 * 1024 });
 hub.attach(wss);
 
 server.listen(config.port, () => {
