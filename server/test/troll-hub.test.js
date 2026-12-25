@@ -86,6 +86,42 @@ test("เรื่องด่วน: ตอบทันทีไม่ถาม
   assert.ok(!logs().includes("จับก้น"));
 });
 
+/** พูดแล้วต้องเงียบ: ไม่มีคำตอบ ไม่ขึ้นท่าคิด */
+async function staysQuiet(d, text) {
+  d.got.length = 0;
+  d.ws.send(JSON.stringify({ type: "user_text", text }));
+  await new Promise((r) => setTimeout(r, 120));
+  assert.deepEqual(d.got.filter((m) => ["say", "thinking", "error"].includes(m.type)), [], text);
+}
+
+test("ไม่เรียกชื่อ = เงียบ แม้เพิ่งตอบจบ แต่เรื่องฉุกเฉินตอบได้เลย", async () => {
+  const d = await connect({ role: "display", displayId: "quiet" });
+  await staysQuiet(d, "โง่จังว่ะ");
+  modelReply = { reply: "เรื่องนี้น้องบอทไม่ทราบครับ", emotion: "neutral" };
+  await d.say("น้องบอท สระน้ำลึกเท่าไร");
+  asked.length = 0;
+  operator.got.length = 0;
+  for (const t of ["โง่จังว่ะ", "แล้วกว้างเท่าไร", "สวัสดีครับ", "เล่นเกม"]) await staysQuiet(d, t);
+  assert.deepEqual(asked, []);
+  assert.ok(d.got.some((m) => m.type === "call_first"), "จอเตือนให้เรียกชื่อก่อน");
+  assert.ok(!operator.got.some((m) => m.type === "event" && m.displayId === "quiet"), "ไม่แสดงคำที่ไม่ได้พูดกับน้องบอท");
+
+  const help = await d.say("เพื่อนเป็นลม ช่วยด้วย");
+  assert.equal(help.source, "guard");
+  assert.match(help.subtitle, /1669/);
+  await operator.until((m) => m.type === "care_alert" && m.displayId === "quiet");
+  await staysQuiet(d, "โง่จังว่ะ");
+  assert.equal((await d.say("ท้องฟ้าจำลองอยู่ไหนครับน้องบอท")).source, "rag");
+});
+
+test("เรียกชื่อเฉย ๆ แล้วถามได้ 1 ข้อโดยไม่ต้องเรียกซ้ำ จากนั้นต้องเรียกใหม่", async () => {
+  const d = await connect({ role: "display", displayId: "ack" });
+  modelReply = { reply: "ทดสอบครับ", emotion: "neutral" };
+  assert.equal((await d.say("น้องบอท")).source, "wake");
+  assert.equal((await d.say("ท้องฟ้าจำลองอยู่ไหน")).source, "rag");
+  await staysQuiet(d, "แล้วเปิดกี่โมง");
+});
+
 test("คำปลอบของเอไอเองก็แจ้งผู้ควบคุม และเติมว่าให้ไปหาใคร", async () => {
   const d = await connect({ role: "display", displayId: "sad" });
   modelReply = { reply: "น้องบอทเป็นห่วงนะคะ", emotion: "sad" };

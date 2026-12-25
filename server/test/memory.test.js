@@ -62,13 +62,27 @@ test("เกินเวลา -> ล้างความจำ และคำ
   assert.equal(memory.getTurns("c").length, 0);
 });
 
-test("เรียกชื่อใหม่ -> คนใหม่ ล้างความจำ เว้นแต่ข้อความบอกว่าถามต่อ", () => {
-  for (const [text, want] of [["รับเข้าชั้นไหนบ้าง", 0], ["แล้ว ม.5 ล่ะ", 1]]) {
-    memory.reset("d");
-    memory.commitTurn("d", turn("ก"), S);
-    memory.noteSpeechDone("d");
-    assert.equal(memory.recall("d", text, S, { calledByName: true }).length, want, text);
+test("เรียกชื่อซ้ำยังจำข้อก่อนหน้า ล้างเฉพาะเมื่อแนะนำตัวว่าเป็นคนใหม่", () => {
+  const sameTalk = ["รับเข้าชั้นไหนบ้าง", "แล้ว ม.5 ล่ะ", "ผอ. คนใหม่ชื่ออะไร", "ผมชื่ออะไร", "จำชื่อผมได้ไหม", "ชื่อเต็มคืออะไร", "ครูใหม่ชื่ออะไร", "มีนักเรียนใหม่กี่คน"];
+  const newPerson = ["ผมชื่อบอล", "สวัสดีครับ หนูชื่อฟ้าค่ะ ห้องน้ำอยู่ไหน", "ชื่อบอลครับ", "ผมเป็นคนใหม่", "หนูเป็นนักเรียนใหม่ค่ะ", "คนใหม่ครับ", "ผมเพิ่งมา", "คนละคนกับเมื่อกี้"];
+  for (const [texts, want] of [[sameTalk, 1], [newPerson, 0]]) {
+    for (const text of texts) {
+      memory.reset("d");
+      memory.commitTurn("d", turn("ก"), S);
+      memory.noteSpeechDone("d");
+      assert.equal(memory.recall("d", text, S).length, want, text);
+    }
   }
+});
+
+test("เริ่มพูดทันเวลาแต่พูดยาวจนเลยเวลา ยังนับว่าถามต่อ", async () => {
+  const short = { ...S, memoryWindowSec: 0.05 };
+  memory.reset("late");
+  memory.commitTurn("late", turn("ก"), short);
+  memory.noteSpeechDone("late");
+  const askedAt = Date.now();
+  await new Promise((r) => setTimeout(r, 90));
+  assert.equal(memory.recall("late", "แล้ว ม.5 ล่ะ", short, { askedAt }).length, 1);
 });
 
 test("ไม่เก็บชื่อ/เบอร์โทรของผู้ถาม ทั้งในคำถามและคำตอบ", () => {
@@ -79,7 +93,7 @@ test("ไม่เก็บชื่อ/เบอร์โทรของผู�
   assert.ok(!memory.getTurns("e")[0].answer.includes("[ข้อมูลส่วนตัว]"));
 });
 
-test("ผ่านจอจริง: ถามต่อเห็นข้อก่อนหน้า, เรียกชื่อใหม่ไม่เห็น, เรียกชื่อเฉย ๆ แล้วถามก็ไม่เห็น", async () => {
+test("ผ่านจอจริง: เรียกชื่อแล้วถามต่อเห็นข้อก่อนหน้า (รวมเรียกชื่อเฉย ๆ แล้วค่อยถาม) แนะนำตัวใหม่ไม่เห็น", async () => {
   const settings = { ...DEFAULT_SETTINGS, mode: "rag", listenGate: "wakeword", quizEnabled: false };
   const hub = createHub({ getSettings: () => settings, setSettings: () => {} });
   const server = http.createServer();
@@ -109,15 +123,15 @@ test("ผ่านจอจริง: ถามต่อเห็นข้อก
 
   await say("น้องบอท แผน ITP คืออะไร");
   assert.deepEqual(asked.at(-1), ["แผน ITP คืออะไร"]);
-  await say("รับเข้าชั้นไหนบ้าง");
+  await say("น้องบอท รับเข้าชั้นไหนบ้าง");
   assert.deepEqual(asked.at(-1), ["แผน ITP คืออะไร", JSON.stringify({ reply: "คำตอบที่ 1 ครับ", emotion: "neutral" }), "รับเข้าชั้นไหนบ้าง"]);
   assert.match(systemPrompt, /ถามต่อจากบทสนทนาก่อนหน้า/);
-  await say("น้องบอท โรงอาหารอยู่ตรงไหน");
-  assert.deepEqual(asked.at(-1), ["โรงอาหารอยู่ตรงไหน"]);
+  await say("น้องบอท ผมเป็นคนใหม่ โรงอาหารอยู่ตรงไหน");
+  assert.deepEqual(asked.at(-1), ["ผมเป็นคนใหม่ โรงอาหารอยู่ตรงไหน"]);
   assert.doesNotMatch(systemPrompt, /ถามต่อจากบทสนทนาก่อนหน้า/);
   assert.equal((await say("น้องบอท")).source, "wake");
   await say("มีสระว่ายน้ำไหม");
-  assert.deepEqual(asked.at(-1), ["มีสระว่ายน้ำไหม"]);
+  assert.deepEqual(asked.at(-1), ["ผมเป็นคนใหม่ โรงอาหารอยู่ตรงไหน", JSON.stringify({ reply: "คำตอบที่ 3 ครับ", emotion: "neutral" }), "มีสระว่ายน้ำไหม"]);
 
   ws.close();
   server.close();

@@ -257,7 +257,7 @@ test("ผ่านจอจริง: เรียกชื่อแล้วข
 
   // พูดจบ → เปิดหูรอคำตอบตาม quizAnswerSec
   display.send(JSON.stringify({ type: "speech_done", id: "a" }));
-  // หูเปิดรอคำตอบนานกว่าปกติ (quizAnswerSec 20 วินาที เทียบกับ wakeWindowSec 10 วินาที)
+  // หูเปิดรอคำตอบนานกว่าปกติ (quizAnswerSec 20 วินาที)
   const att = await fromDisplay("attention", (m) => m.on && m.until - Date.now() > 15000);
   assert.ok(att.until - Date.now() <= 20000);
 

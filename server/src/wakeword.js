@@ -42,7 +42,8 @@ function diceCoefficient(a, b) {
   return (2 * matches) / (ga.length + gb.length);
 }
 
-const WAKE_PREFIX_WINDOW = 12;
+const WAKE_PREFIX_WINDOW = 12; // แบบใกล้เคียง (ไม่ตรงตัว) หาเฉพาะต้นและท้ายประโยค
+const WAKE_SUFFIX_WINDOW = 8;
 
 // ตัวถอดเสียงเขียน "น้องบอท" ได้หลายแบบ รวมภาษาอังกฤษ — ใช้เพิ่มให้เองเมื่อคำเรียกมี "น้องบอท" (ไม่ต้องไปตั้งค่า)
 const SOUND_ALIKE = {
@@ -76,10 +77,9 @@ export function detectWakeWord(text, configuredWords, wakeMatch = 0.75) {
   for (const w of wakeWords) {
     const nw = normalize(w);
     if (!nw) continue;
-    const searchArea = norm.slice(0, WAKE_PREFIX_WINDOW + nw.length);
-    const idx = searchArea.indexOf(nw);
+    const idx = norm.indexOf(nw); // ตรงตัว: อยู่ตรงไหนของประโยคก็ได้ เช่น "ห้องน้ำอยู่ไหนครับน้องบอท"
     // เจอหลายแบบ ใช้ตัวที่ยาวสุด ("น้องbots" ไม่เหลือ s ค้าง)
-    if (idx !== -1 && idx <= WAKE_PREFIX_WINDOW && (!best || nw.length > best.len)) {
+    if (idx !== -1 && (!best || nw.length > best.len)) {
       best = { idx, len: nw.length, exact: true, score: 1 };
     }
   }
@@ -89,12 +89,16 @@ export function detectWakeWord(text, configuredWords, wakeMatch = 0.75) {
     for (const w of wakeWords) {
       const nw = normalize(w);
       if (!nw) continue;
-      for (let i = 0; i <= limit; i++) {
+      const tail = norm.length - nw.length - WAKE_SUFFIX_WINDOW;
+      for (let i = 0; i < norm.length; i++) {
+        if (i > limit && i < tail) continue;
         const window = norm.slice(i, i + nw.length);
         if (window.length < Math.ceil(nw.length * 0.6)) continue;
         const score = diceCoefficient(window, nw);
-        if (!best || score > best.score) {
-          best = { idx: i, len: window.length, exact: false, score };
+        // คะแนนเท่ากัน เลือกช่วงที่ขึ้นต้นเหมือนคำเรียก ไม่อย่างนั้นจะตัดเลื่อนไปกินตัวอักษรของคำก่อนหน้า ("ไหน น้องบอล")
+        const aligned = window.slice(0, 2) === nw.slice(0, 2);
+        if (!best || score > best.score || (score === best.score && aligned && !best.aligned)) {
+          best = { idx: i, len: window.length, exact: false, score, aligned };
         }
       }
     }

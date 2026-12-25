@@ -14,7 +14,7 @@ export const DEFAULT_SETTINGS = {
   scriptDirectThreshold: 0.8,
   ragTopK: 4,
   memoryTurns: 1, // จำคำถาม+คำตอบก่อนหน้ากี่ข้อ
-  memoryWindowSec: 25,
+  memoryWindowSec: 10, // จำข้อก่อนหน้าไว้กี่วินาทีหลังพูดจบ
   listenGate: config.listenGate || "wakeword",
   presenceMinFace: 0.15,
   presenceOnSec: 1,
@@ -23,7 +23,6 @@ export const DEFAULT_SETTINGS = {
   wakeWords: ["น้องบอท", "น้องบอด", "น้องบอส", "น้องบ็อท"],
   wakeMatch: 0.75,
   wakeAck: "ครับ ว่ายังไงครับ",
-  wakeWindowSec: 10,
   idleHint: "เรียก 'น้องบอท' แล้วถามได้เลยครับ",
   temperature: 0.6,
   voiceName: "",
@@ -50,7 +49,6 @@ const FIELD_SPECS = {
   wakeWords: { type: "stringArray", min: 1, max: 20 },
   wakeMatch: { type: "number", min: 0, max: 1 },
   wakeAck: { type: "string", maxLen: 200 },
-  wakeWindowSec: { type: "number", min: 0, max: 120 },
   idleHint: { type: "string", maxLen: 200 },
   temperature: { type: "number", min: 0, max: 2 },
   voiceName: { type: "string", maxLen: 200, allowEmpty: true },
@@ -137,6 +135,11 @@ export function loadSettings() {
     }
   } catch {
     loaded = {};
+  }
+  // ไฟล์จากรุ่นเก่า (ยังมีช่วงถามต่อโดยไม่เรียกชื่อ): ช่องนั้นเลิกใช้แล้ว และเวลาจำเดิม 25 วินาทีเปลี่ยนเป็นค่าใหม่
+  if (loaded && "wakeWindowSec" in loaded) {
+    delete loaded.wakeWindowSec;
+    if (loaded.memoryWindowSec === 25) delete loaded.memoryWindowSec;
   }
   return { ...DEFAULT_SETTINGS, ...loaded };
 }

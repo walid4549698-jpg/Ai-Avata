@@ -1,11 +1,18 @@
 // ความจำบทสนทนาก่อนหน้า (ข้อ 9.4) — เก็บในหน่วยความจำเท่านั้น ไม่เขียนลงไฟล์
 // จำคำถาม+คำตอบล่าสุด (memoryTurns ข้อ) แล้วส่งให้เอไอดูพร้อมคำถามใหม่ เพื่อให้ถามต่อได้ เช่น "แล้ว ม.5 ล่ะ"
-// แยกคนใหม่ด้วยเวลา (memoryWindowSec) และการเรียกชื่อน้องบอทใหม่
+// เริ่มคุยใหม่เมื่อเกินเวลา (memoryWindowSec) หรือผู้พูดแนะนำตัวว่าเป็นคนใหม่ — การเรียกชื่อน้องบอทซ้ำไม่ล้างความจำ
 import { extractNames, scrub, scrubWithNames, MASK } from "./privacy.js";
 
-const REFERENTIAL_WORDS = [
-  "แล้ว", "ล่ะ", "อันนั้น", "ที่ว่า", "เมื่อกี้", "ตรงนั้น", "ที่นั่น",
-  "เขา", "มัน", "อีกอัน", "ด้วยไหม", "ยังไงต่อ",
+const ME = "(?:ผม|หนู|ดิฉัน|ฉัน|เรา|เค้า|กู)";
+// แนะนำตัว: "ผมชื่อ..." (ไม่ใช่ "ผมชื่ออะไร"), "หนูเป็นคนใหม่", "คนละคนกับเมื่อกี้" — ไม่รวมการถามถึงคนอื่น เช่น "ผอ. คนใหม่ชื่ออะไร"
+const NEW_PERSON = [
+  new RegExp(`${ME}ชื่อ(?!อะไร|ไร|ว่าอะไร)`),
+  /ชื่อ(?:ของ)?(?:ผม|หนู|ฉัน|เรา)คือ(?!อะไร|ไร)/,
+  /^(?:สวัสดี|หวัดดี)?(?:ครับ|ค่ะ|คะ)?ชื่อ(?!.*(?:อะไร|ไหน|ใคร|ไร|ไหม|มั้ย|เท่าไ|ยังไง|อย่างไร))/,
+  new RegExp(`${ME}(?:เป็น|คือ|ก็)*(?:คน|เด็ก|นักเรียน|ครู)ใหม่`),
+  /^(?:เป็น)?(?:คน|เด็ก|นักเรียน|ครู)ใหม่(?:ครับ|คับ|ค่ะ|คะ|นะ|จ้า)*$/,
+  new RegExp(`${ME}(?:เพิ่ง|พึ่ง)(?:มา|เข้ามา|เดินมา)`),
+  /คนละคน|ไม่ใช่คน(?:เดิม|เมื่อกี้|เดียวกัน)|เปลี่ยนคน(?:แล้ว|ถาม)/,
 ];
 
 const turnsByDisplay = new Map(); // displayId -> [{ question, answer, entryId, at, spokenAt }]
@@ -26,22 +33,23 @@ export function noteSpeechDone(displayId) {
   if (last && !last.spokenAt) last.spokenAt = Date.now();
 }
 
-/** มีคำที่บอกว่ากำลังถามต่อจากเรื่องเดิมไหม */
-export function hasReferentialWord(text) {
-  return REFERENTIAL_WORDS.some((w) => text.includes(w));
+/** ผู้พูดแนะนำตัวว่าเป็นคนใหม่ไหม */
+export function introducesNewPerson(text) {
+  const t = String(text || "").replace(/[\s.,!?]+/g, "");
+  return NEW_PERSON.some((re) => re.test(t));
 }
 
 /**
  * บทสนทนาก่อนหน้าที่ใช้กับข้อความนี้ได้ [{ question, answer }] — ว่าง = เริ่มคุยใหม่ (ล้างความจำแล้ว)
- * @param calledByName เรียกชื่อน้องบอทก่อนถาม = น่าจะเป็นคนใหม่ เว้นแต่ข้อความบอกชัดว่าถามต่อ
+ * @param askedAt เวลาที่เริ่มพูดคำถามนี้ (พูดทันเวลาแต่พูดยาวจนเลยเวลา ยังนับว่าถามต่อ)
  */
-export function recall(displayId, text, settings, { calledByName = false } = {}) {
+export function recall(displayId, text, settings, { askedAt = Date.now() } = {}) {
   const turns = turnsOf(displayId);
   const last = turns.at(-1);
   const count = settings?.memoryTurns ?? 1;
-  const windowMs = (settings?.memoryWindowSec ?? 25) * 1000;
-  const expired = last && Date.now() - (last.spokenAt ?? last.at) > windowMs;
-  if (!last || count < 1 || expired || (calledByName && !hasReferentialWord(text))) {
+  const windowMs = (settings?.memoryWindowSec ?? 10) * 1000;
+  const expired = last && askedAt - (last.spokenAt ?? last.at) > windowMs;
+  if (!last || count < 1 || expired || introducesNewPerson(text)) {
     reset(displayId);
     return [];
   }
@@ -67,4 +75,4 @@ export function getTurns(displayId) {
   return turnsOf(displayId).slice();
 }
 
-export default { reset, noteSpeechDone, hasReferentialWord, recall, commitTurn, getTurns };
+export default { reset, noteSpeechDone, introducesNewPerson, recall, commitTurn, getTurns };

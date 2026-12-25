@@ -150,7 +150,7 @@ export function createHub({ getSettings, setSettings }) {
     return s;
   }
 
-  async function handleQuestion(doc, id, text, { calledByName = false } = {}) {
+  async function handleQuestion(doc, id, text, { askedAt } = {}) {
     const s = settings();
     send(doc.ws, "attention", attentionPayload(doc.gateState, true));
     broadcastOperators("event", { displayId: doc.displayId, kind: "user_text", text, at: Date.now() });
@@ -175,7 +175,7 @@ export function createHub({ getSettings, setSettings }) {
         await handleQuiz(doc, id, text, s, g?.reply);
         return;
       }
-      const history = memory.recall(doc.displayId, text, s, { calledByName });
+      const history = memory.recall(doc.displayId, text, s, { askedAt });
       if (history.length > 0) {
         broadcastOperators("event", {
           displayId: doc.displayId,
@@ -215,6 +215,18 @@ export function createHub({ getSettings, setSettings }) {
         }
       }
     }
+  }
+
+  /** เรื่องฉุกเฉินที่กำหนดไว้ (เจ็บป่วย ไฟไหม้ ถูกทำร้าย ฯลฯ) ตอบได้แม้ไม่ได้เรียกชื่อ — คืน true ถ้าตอบแล้ว */
+  function answeredUrgent(doc, id, text, s) {
+    if (quiz.bestHeard(doc.displayId, [text])) return false; // คำตอบของเกมที่บังเอิญเป็นคำอันตราย เช่น "ไฟไหม้"
+    const g = guard.check(text, { game: s.quizEnabled !== false, playing: quiz.isActive(doc.displayId) });
+    if (!g?.urgent) return false;
+    const prev = abortControllers.get(doc.displayId);
+    if (prev) prev.aborted = true;
+    broadcastOperators("event", { displayId: doc.displayId, kind: "user_text", text, at: Date.now() });
+    sayGuard(doc, id, text, g);
+    return true;
   }
 
   /** ตอบด้วยประโยคที่เขียนไว้ (ด่า ลามก เรื่องอันตราย ฯลฯ) — เรื่องด่วนแจ้งผู้ควบคุมให้ไปดูแลด้วย */
@@ -326,18 +338,23 @@ export function createHub({ getSettings, setSettings }) {
       broadcastOperators("raw_heard", { displayId: doc.displayId, text, at: Date.now() });
     }
 
+    const startedAt = heardSince(doc);
+    doc.heardAt = 0;
     const present = presenceMod.getPresence(doc.displayId).present;
-    const decision = gate.decide(doc.gateState, { text, isFinal: true, settings: effectiveSettingsFor(doc.displayId), present });
+    const gateSettings = effectiveSettingsFor(doc.displayId);
+    const decision = gate.decide(doc.gateState, { text, isFinal: true, settings: gateSettings, present });
     broadcastDisplays();
 
     if (decision.action === "discard") {
-      // เพิ่งคุยกันแล้วหมดเวลาฟัง — บอกที่จอให้เรียกชื่อก่อน
+      if (answeredUrgent(doc, id, text, s)) return;
+      // เพิ่งคุยกันแต่ประโยคนี้ไม่ได้เรียกชื่อ — ไม่ตอบ แค่บอกบนจอให้เรียกชื่อก่อน
       if (gate.closedRecently(doc.gateState)) send(doc.ws, "call_first", {});
       return;
     }
 
     if (decision.action === "wake_ack") {
-      doc.calledByName = true; // คำถามถัดไปนับว่าเรียกชื่อก่อนถาม
+      doc.calledAt = startedAt; // คำถามที่ตามมานับเวลาจากตอนที่เรียก
+      doc.awaitingAsk = true; // พูดตอบรับจบแล้วเปิดหูรอคำถาม
       gate.openBareAckWindow(doc.gateState);
       send(doc.ws, "attention", attentionPayload(doc.gateState));
       send(doc.ws, "say", { id, reply: s.wakeAck, emotion: "happy", source: "wake", audio: audioFor(s.wakeAck) });
@@ -346,14 +363,25 @@ export function createHub({ getSettings, setSettings }) {
     }
 
     // action === 'question'
-    const calledByName = !!decision.calledByName || !!doc.calledByName;
-    doc.calledByName = false;
-    handleQuestion(doc, id, decision.text, { calledByName });
+    const askedAt = decision.calledByName ? startedAt : doc.calledAt || startedAt;
+    doc.calledAt = 0;
+    doc.awaitingAsk = false;
+    // ถามหนึ่งข้อต่อการเรียกหนึ่งครั้ง (ยกเว้นระหว่างเกม)
+    if (gate.needsWakeword(gateSettings.listenGate) && !quiz.isActive(doc.displayId)) gate.rest(doc.gateState);
+    handleQuestion(doc, id, decision.text, { askedAt });
+  }
+
+  /** เวลาที่เริ่มพูดประโยคนี้ (จากข้อความระหว่างถอดเสียง) ไม่มีข้อมูลก็ใช้เวลาตอนนี้ */
+  function heardSince(doc) {
+    const now = Date.now();
+    return doc.heardAt && now - doc.heardLast < 4000 ? doc.heardAt : now;
   }
 
   function handleInterim(doc, data) {
     const text = typeof data.text === "string" ? data.text : "";
     if (!text) return;
+    doc.heardAt = heardSince(doc);
+    doc.heardLast = Date.now();
     const present = presenceMod.getPresence(doc.displayId).present;
     const decision = gate.decide(doc.gateState, { text, isFinal: false, settings: effectiveSettingsFor(doc.displayId), present });
     if (decision.action !== "discard") {
@@ -555,7 +583,10 @@ export function createHub({ getSettings, setSettings }) {
               memory.noteSpeechDone(doc.displayId);
               // ระหว่างเกม เปิดหูรอคำตอบนานขึ้น ผู้เล่นตอบได้เลยโดยไม่ต้องเรียกชื่อน้องบอทก่อน
               if (quiz.isAwaitingAnswer(doc.displayId)) gate.openEar(doc.gateState, (settings().quizAnswerSec ?? 20) * 1000);
-              else gate.openWakeWindow(doc.gateState, settings());
+              else if (doc.awaitingAsk) gate.openBareAckWindow(doc.gateState); // เพิ่งตอบรับการเรียก รอฟังคำถาม
+              else if (gate.needsWakeword(effectiveSettingsFor(doc.displayId).listenGate)) gate.rest(doc.gateState); // ข้อถัดไปต้องเรียกชื่อ
+              else gate.openEar(doc.gateState, 10000); // โหมดที่ไม่ต้องเรียกชื่อ: แสดงบนจอว่ากำลังฟัง
+              doc.awaitingAsk = false;
               send(doc.ws, "attention", attentionPayload(doc.gateState));
               broadcastDisplays();
               break;

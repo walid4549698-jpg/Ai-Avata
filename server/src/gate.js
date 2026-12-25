@@ -27,7 +27,7 @@ function needsPresence(mode) {
   return mode === "presence" || mode === "presence+wakeword";
 }
 
-function needsWakeword(mode) {
+export function needsWakeword(mode) {
   return mode === "wakeword" || mode === "presence+wakeword";
 }
 
@@ -91,8 +91,10 @@ export function closedRecently(state, ms = 20000) {
   return !isEarOpen(state) && state.openUntil > 0 && Date.now() - state.openUntil <= ms;
 }
 
-export function openWakeWindow(state, settings) {
-  openEar(state, (settings?.wakeWindowSec ?? 10) * 1000);
+/** คุยจบหนึ่งข้อ — ปิดหู ประโยคถัดไปต้องเรียกชื่ออีกครั้ง (จำเวลาไว้ให้จอเตือนว่าต้องเรียกชื่อ) */
+export function rest(state) {
+  state.earOpen = false;
+  state.openUntil = Date.now();
 }
 
 export function openBareAckWindow(state) {
@@ -108,6 +110,7 @@ export default {
   decide,
   keepOpenWhileTalking,
   closedRecently,
-  openWakeWindow,
+  rest,
+  needsWakeword,
   openBareAckWindow,
 };
