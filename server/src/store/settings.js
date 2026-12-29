@@ -22,13 +22,13 @@ export const DEFAULT_SETTINGS = {
   presenceGreet: true,
   wakeWords: ["ชลจิ"], // แบบที่ถอดเสียงเพี้ยน (ชนจิ ชลจี chonji ...) wakeword.js รู้จักเอง
   wakeMatch: 0.75,
-  wakeAck: "ครับ ว่ายังไงครับ",
-  idleHint: "เรียก 'ชลจิ' แล้วถามได้เลยครับ",
+  wakeAck: "ฮะ ว่ายังไงฮะ",
+  idleHint: "เรียก 'ชลจิ' แล้วถามได้เลยฮะ",
   temperature: 0.6,
   voiceName: "",
   rate: 1,
   pitch: 1,
-  greeting: "สวัสดีครับ มีอะไรให้ชลจิช่วยไหมครับ",
+  greeting: "สวัสดีฮะ มีอะไรให้พี่ชลจิช่วยไหมฮะ",
   greetingEmotion: "happy",
   // เกมตอบคำถามชิงรางวัล (ดู quiz.js)
   ...QUIZ_DEFAULTS,

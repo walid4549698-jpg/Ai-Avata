@@ -127,7 +127,7 @@ test("คำปลอบของเอไอเองก็แจ้งผู�
   const d = await connect({ role: "display", displayId: "sad" });
   modelReply = { reply: "ชลจิเป็นห่วงนะคะ", emotion: "sad" };
   const a = await d.say("ชลจิ วันนี้แย่มากเลย");
-  assert.equal(a.reply, "ชลจิเป็นห่วงนะครับ ถ้าไม่สบายใจ บอกครูหรือผู้ใหญ่ที่ไว้ใจได้เลยนะครับ");
+  assert.equal(a.reply, "พี่ชลจิเป็นห่วงนะฮะ ถ้าไม่สบายใจ บอกครูหรือผู้ใหญ่ที่ไว้ใจได้เลยนะฮะ");
   await operator.until((m) => m.type === "care_alert" && m.displayId === "sad");
   assert.ok(!logs().includes("วันนี้แย่มาก"));
 });
@@ -136,7 +136,7 @@ test("ถามจริงแต่ปนคำหยาบ: เอไอได
   const d = await connect({ role: "display", displayId: "swear" });
   asked.length = 0;
   modelReply = { reply: "อยู่อาคาร 18 ค่ะ", emotion: "neutral" };
-  assert.equal((await d.say("ชลจิ แม่งท้องฟ้าจำลองอยู่ไหนวะ")).reply, "อยู่อาคาร 18 ครับ");
+  assert.equal((await d.say("ชลจิ แม่งท้องฟ้าจำลองอยู่ไหนวะ")).reply, "อยู่อาคาร 18 ฮะ");
   assert.deepEqual(asked, ["ท้องฟ้าจำลองอยู่ไหน"]);
   modelReply = { reply: "ไม่รู้โว้ยไอ้เหี้ย", emotion: "neutral" };
   assert.ok(!(await d.say("ชลจิ ท้องฟ้าจำลองสร้างปีไหน")).reply.includes("เหี้ย"));

@@ -124,14 +124,14 @@ test("ผ่านจอจริง: เรียกชื่อแล้วถ
   await say("ชลจิ แผน ITP คืออะไร");
   assert.deepEqual(asked.at(-1), ["แผน ITP คืออะไร"]);
   await say("ชลจิ รับเข้าชั้นไหนบ้าง");
-  assert.deepEqual(asked.at(-1), ["แผน ITP คืออะไร", JSON.stringify({ reply: "คำตอบที่ 1 ครับ", emotion: "neutral" }), "รับเข้าชั้นไหนบ้าง"]);
+  assert.deepEqual(asked.at(-1), ["แผน ITP คืออะไร", JSON.stringify({ reply: "คำตอบที่ 1 ฮะ", emotion: "neutral" }), "รับเข้าชั้นไหนบ้าง"]);
   assert.match(systemPrompt, /ถามต่อจากบทสนทนาก่อนหน้า/);
   await say("ชลจิ ผมเป็นคนใหม่ โรงอาหารอยู่ตรงไหน");
   assert.deepEqual(asked.at(-1), ["ผมเป็นคนใหม่ โรงอาหารอยู่ตรงไหน"]);
   assert.doesNotMatch(systemPrompt, /ถามต่อจากบทสนทนาก่อนหน้า/);
   assert.equal((await say("ชลจิ")).source, "wake");
   await say("มีสระว่ายน้ำไหม");
-  assert.deepEqual(asked.at(-1), ["ผมเป็นคนใหม่ โรงอาหารอยู่ตรงไหน", JSON.stringify({ reply: "คำตอบที่ 3 ครับ", emotion: "neutral" }), "มีสระว่ายน้ำไหม"]);
+  assert.deepEqual(asked.at(-1), ["ผมเป็นคนใหม่ โรงอาหารอยู่ตรงไหน", JSON.stringify({ reply: "คำตอบที่ 3 ฮะ", emotion: "neutral" }), "มีสระว่ายน้ำไหม"]);
 
   ws.close();
   server.close();

@@ -249,7 +249,7 @@ export function createHub({ getSettings, setSettings, remindMs = REMIND_MS }) {
     } catch (err) {
       if (!controller.aborted) {
         {
-          const message = "เกิดข้อผิดพลาดในการตอบ ลองใหม่อีกครั้งนะครับ";
+          const message = "เกิดข้อผิดพลาดในการตอบ ลองใหม่อีกครั้งนะฮะ";
           send(doc.ws, "error", { id, message, audio: audioFor(message) });
         }
       }

@@ -113,7 +113,7 @@ test("เล่นจบได้โดยไม่ใช้เอไอ: คำ
     assert.ok(r.reply.includes("ข้อ 1 ") && !r.subtitle.includes(`ข้อ 1 ${r.panel.choices[0]}`));
     assert.equal(r.segments.join(" "), r.reply);
     r = await quiz.handle("d", `ข้อ ${q.answerNo}`, settings);
-    assert.match(r.reply, /ถูกต้องครับ/);
+    assert.match(r.reply, /ถูกต้องฮะ/);
   }
   assert.equal(r.outcome, "win");
   assert.equal(r.panel, undefined);
@@ -130,7 +130,7 @@ test("ตอบผิดเฉลยให้ / ฟังไม่ออกค�
   assert.deepEqual(again.panel, r.panel);
   assert.equal(quiz.status("e").asked, 0);
   const wrong = await quiz.handle("e", `ข้อ ${(r.question.answerNo % 3) + 1}`, S);
-  assert.match(wrong.reply, /^ยังไม่ถูกครับ คำตอบคือ /);
+  assert.match(wrong.reply, /^ยังไม่ถูกฮะ คำตอบคือ /);
   assert.ok(wrong.reply.includes(r.question.answer));
 });
 
@@ -154,7 +154,7 @@ test("ตอบสิ่งที่ไม่มีในตัวเลือ�
       const first = await quiz.start("w", S);
       const r = await said("ลิโดเคนครับ");
       assert.equal(r.outcome, "wrong", kind);
-      assert.ok(r.reply.startsWith(`ยังไม่ถูกครับ คำตอบคือ ${first.question.answer}`));
+      assert.ok(r.reply.startsWith(`ยังไม่ถูกฮะ คำตอบคือ ${first.question.answer}`));
       assert.notEqual(r.panel.question, first.panel.question);
       assert.equal((await said("ลิโดเคนใช่ไหมครับ")).outcome, "lose", kind);
       assert.equal(chats, 0, "คำตอบไม่ใช่การคุยเรื่องอื่น");
@@ -166,7 +166,7 @@ test("ถามความหมายของคำ (ลิโดเคนค
   await quiz.start("q", S);
   const r = await quiz.handle("q", "ลิโดเคนคืออะไรครับ", S, { answerChat: async () => "เป็นยาชาครับ" });
   assert.equal(r.outcome, "chat");
-  assert.match(r.reply, /^เป็นยาชาครับ กลับมาที่คำถามนะครับ/);
+  assert.match(r.reply, /^เป็นยาชาครับ กลับมาที่คำถามนะฮะ/);
   assert.equal(quiz.status("q").asked, 0);
 });
 
@@ -217,7 +217,7 @@ test("ไม่รู้/ขอข้าม -> เฉลยแล้วไปต
   const r = await quiz.start("i", S);
   const next = await quiz.handle("i", "ไม่รู้เหมือนกันครับ", S);
   assert.equal(next.outcome, "wrong");
-  assert.match(next.reply, /^ไม่เป็นไรครับ คำตอบคือ /);
+  assert.match(next.reply, /^ไม่เป็นไรฮะ คำตอบคือ /);
   assert.notEqual(next.panel.question, r.panel.question);
   assert.equal(aiCalls, 0);
 });

@@ -6,6 +6,7 @@
 // ตอบถูกครบตามเกณฑ์ = ชนะ → แจ้งผู้ควบคุมให้นำรางวัลมาให้
 import { listKnowledge, readKnowledgeAnyExt, chunkText, isPersona } from "./store/knowledge.js";
 import { askJSON, sanitizeReply } from "./llm.js";
+import { politeMale } from "./guard.js";
 import { coreAnswer } from "./thai-sound.js";
 import { loadBank, spokenChoices, spokenAnswer, pickedChoice, pickedMany, isKnownWrong, outOfRange } from "./quiz-bank.js";
 import {
@@ -132,9 +133,9 @@ const QUESTION_SCHEMA = {
 };
 
 const QUESTION_PROMPT =
-  "คุณคือผู้ตั้งคำถามเกมตอบคำถามชิงรางวัลของชลจิ ตัวการ์ตูนต้อนรับของโรงเรียน\n" +
+  "คุณคือผู้ตั้งคำถามเกมตอบคำถามชิงรางวัลของพี่ชลจิ ตัวการ์ตูนต้อนรับของโรงเรียน\n" +
   "ตั้งคำถาม 1 ข้อจาก [ข้อมูล] ที่ให้มาเท่านั้น ห้ามใช้ความรู้อื่น\n" +
-  "- คำถามภาษาไทย สุภาพ สั้น ไม่เกิน 2 ประโยค ลงท้ายด้วยครับ เหมาะให้คนฟังแล้วตอบด้วยเสียง\n" +
+  "- คำถามภาษาไทย สุภาพ สั้น ไม่เกิน 2 ประโยค ลงท้ายด้วยฮะ เหมาะให้คนฟังแล้วตอบด้วยเสียง\n" +
   "- คำตอบที่ถูกต้องมีคำตอบเดียวที่ชัดเจน สั้น (คำหรือวลีสั้น ๆ) และพบในข้อมูล\n" +
   "- ห้ามบอกใบ้คำตอบในคำถาม ห้ามถามเรื่องส่วนตัวของบุคคล ห้ามใช้อีโมจิ * หรือ #\n" +
   "- accept คือรูปแบบอื่นของคำตอบที่ถูก เช่น คำพ้อง ชื่อย่อ ตัวเลขเขียนเป็นคำอ่านภาษาไทย (2 → สอง)\n" +
@@ -181,7 +182,7 @@ async function generateQuestion(game) {
       if (r.errorKey !== "empty") return { ok: false, why: r.errorKey };
       continue;
     }
-    const question = sanitizeReply(r.data.question || "");
+    const question = politeMale(sanitizeReply(r.data.question || ""));
     const answer = String(r.data.answer || "").trim();
     if (!question || !answer) continue;
     const accept = (Array.isArray(r.data.accept) ? r.data.accept : []).map((a) => String(a).trim()).filter(Boolean);
@@ -224,7 +225,7 @@ const CHOICE_SCHEMA = {
 };
 
 const CHOICE_PROMPT =
-  "คุณเป็นกรรมการเกมตอบคำถาม ชลจิเพิ่งถามคำถามไป ข้อความของผู้เล่นคือสิ่งที่พูดต่อจากคำถามนั้น มาจากระบบถอดเสียงพูด อาจสะกดผิดหรือเพี้ยนเสียง\n" +
+  "คุณเป็นกรรมการเกมตอบคำถาม พี่ชลจิเพิ่งถามคำถามไป ข้อความของผู้เล่นคือสิ่งที่พูดต่อจากคำถามนั้น มาจากระบบถอดเสียงพูด อาจสะกดผิดหรือเพี้ยนเสียง\n" +
   "kind:\n" +
   "- answer = ผู้เล่นตอบคำถาม ไม่ว่าถูกหรือผิด และไม่จำเป็นต้องมีในตัวเลือก ชื่อสิ่งของ อาหาร ยา คน สถานที่ คำทับศัพท์ หรือคำสั้น ๆ คำเดียว ให้ถือว่าเป็นคำตอบเสมอ เช่น ถามว่าสมุนไพรใดทำให้ชา ตอบว่า ลิโดเคน\n" +
   "- chat = ผู้เล่นถามคำถามใหม่ หรือชวนคุยเรื่องอื่นเป็นประโยค เช่น ห้องน้ำอยู่ไหน\n" +
@@ -280,8 +281,8 @@ function bankVerdict(q, text, { kind, choice }) {
 // ขั้นตอนเกม
 // ---------------------------------------------------------------------------
 const NO_QUESTION = {
-  no_data: "ตอนนี้ยังไม่มีข้อมูลให้ชลจิตั้งคำถามเลยครับ ไว้เล่นกันครั้งหน้านะครับ",
-  default: "ขอโทษครับ ตอนนี้ชลจิยังตั้งคำถามไม่ได้ ลองพูดว่าเล่นเกมอีกครั้งนะครับ",
+  no_data: "ตอนนี้ยังไม่มีข้อมูลให้พี่ชลจิตั้งคำถามเลยฮะ ไว้เล่นกันครั้งหน้านะฮะ",
+  default: "ขอโทษฮะ ตอนนี้พี่ชลจิยังตั้งคำถามไม่ได้ ลองพูดว่าเล่นเกมอีกครั้งนะฮะ",
 };
 
 /** ท่อนที่ใช้ถามคำถามนี้ (คลัง: คำถาม + ตัวเลือก) */
@@ -306,27 +307,27 @@ export function phrases(settings) {
   if (!bank.length) return [];
   const { total } = quizRules(settings);
   return [
-    introText(settings, true), "ข้อแรกครับ", CORRECT_TEXT, WRONG_TEXT, RETRY_TEXT, ONE_ONLY_TEXT, MISSED_TEXT, GAVE_UP_TEXT, REPEAT_TEXT, BACK_TEXT,
+    introText(settings, true), "ข้อแรกฮะ", CORRECT_TEXT, WRONG_TEXT, RETRY_TEXT, ONE_ONLY_TEXT, MISSED_TEXT, GAVE_UP_TEXT, REPEAT_TEXT, BACK_TEXT,
     ...Array.from({ length: total - 1 }, (_, i) => nextText(i + 2)),
     ...bank.flatMap((q) => [q.question, spokenChoices(q), spokenAnswer(q)]),
   ];
 }
 
-const CORRECT_TEXT = "ถูกต้องครับ เก่งมาก";
-const WRONG_TEXT = "ยังไม่ถูกครับ";
-const RETRY_TEXT = "ชลจิยังฟังไม่ออกว่าข้อไหนครับ ลองพูดเลขข้ออีกครั้งนะครับ";
-const ONE_ONLY_TEXT = "เลือกได้ข้อเดียวนะครับ";
-const MISSED_TEXT = "ยังฟังไม่ออกครับ ขอเฉลยข้อนี้เลยนะครับ";
-const GAVE_UP_TEXT = "ไม่เป็นไรครับ";
+const CORRECT_TEXT = "ถูกต้องฮะ เก่งมาก";
+const WRONG_TEXT = "ยังไม่ถูกฮะ";
+const RETRY_TEXT = "พี่ชลจิยังฟังไม่ออกว่าข้อไหนฮะ ลองพูดเลขข้ออีกครั้งนะฮะ";
+const ONE_ONLY_TEXT = "เลือกได้ข้อเดียวนะฮะ";
+const MISSED_TEXT = "ยังฟังไม่ออกฮะ ขอเฉลยข้อนี้เลยนะฮะ";
+const GAVE_UP_TEXT = "ไม่เป็นไรฮะ";
 const REPEAT_TEXT = "คำถามคือ";
-const BACK_TEXT = "กลับมาที่คำถามนะครับ";
-const nextText = (n) => `ข้อที่ ${n} ครับ`;
+const BACK_TEXT = "กลับมาที่คำถามนะฮะ";
+const nextText = (n) => `ข้อที่ ${n} ฮะ`;
 const introText = (settings, withChoices) =>
-  `ได้เลยครับ มาเล่นเกมตอบคำถามกัน ${describeRules(settings)}${withChoices ? " ตอบเป็นหมายเลขข้อหรือพูดคำตอบก็ได้ครับ" : ""}`;
+  `ได้เลยฮะ มาเล่นเกมตอบคำถามกัน ${describeRules(settings)}${withChoices ? " ตอบเป็นหมายเลขข้อหรือพูดคำตอบก็ได้ฮะ" : ""}`;
 const feedbackSegments = (q, correct, wrongText = WRONG_TEXT) =>
   q.bank
     ? [correct ? CORRECT_TEXT : wrongText, spokenAnswer(q.bank)]
-    : [correct ? `ถูกต้องครับ คำตอบคือ ${q.answer}` : `ยังไม่ถูกครับ คำตอบที่ถูกคือ ${q.answer}`];
+    : [correct ? `ถูกต้องฮะ คำตอบคือ ${q.answer}` : `ยังไม่ถูกฮะ คำตอบที่ถูกคือ ${q.answer}`];
 
 /**
  * เริ่มเกมใหม่ คืน { reply, emotion, outcome:"start"|"unavailable" }
@@ -342,7 +343,7 @@ export async function start(displayId, settings) {
   game.current = r.q;
   game.lastAt = deps.now();
   games.set(displayId, game);
-  const segments = [introText(settings, !!r.q.bank), total > 1 ? "ข้อแรกครับ" : "", ...askSegments(r.q)];
+  const segments = [introText(settings, !!r.q.bank), total > 1 ? "ข้อแรกฮะ" : "", ...askSegments(r.q)];
   return turnResult(segments, r.q, { emotion: "happy", outcome: "start", question: r.q });
 }
 
@@ -362,7 +363,7 @@ export async function handle(displayId, text, settings, { answerChat, aside } = 
 
   if (verdict.kind === "quit") {
     games.delete(displayId);
-    return { reply: `ได้เลยครับ จบเกมแล้ว คำตอบข้อนี้คือ ${q.answer} ไว้มาเล่นใหม่นะครับ`, emotion: "neutral", outcome: "quit" };
+    return { reply: `ได้เลยฮะ จบเกมแล้ว คำตอบข้อนี้คือ ${q.answer} ไว้มาเล่นใหม่นะฮะ`, emotion: "neutral", outcome: "quit" };
   }
   if (verdict.kind === "repeat" && (q.repeats = (q.repeats || 0) + 1) > MAX_REPEATS) verdict.kind = "unclear";
   if (verdict.kind === "repeat") {
@@ -374,7 +375,7 @@ export async function handle(displayId, text, settings, { answerChat, aside } = 
     q.asides = (q.asides || 0) + 1;
     if (q.asides > MAX_ASIDES) {
       games.delete(displayId);
-      return turnResult([other, "ขอพักเกมไว้ก่อนนะครับ อยากเล่นต่อพูดว่าเล่นเกมได้เลยครับ"], null, { emotion: "neutral", outcome: "quit" });
+      return turnResult([other, "ขอพักเกมไว้ก่อนนะฮะ อยากเล่นต่อพูดว่าเล่นเกมได้เลยฮะ"], null, { emotion: "neutral", outcome: "quit" });
     }
     return turnResult([other, BACK_TEXT, ...askSegments(q)], q, { emotion: "neutral", outcome: "chat" });
   }
@@ -399,7 +400,7 @@ export async function handle(displayId, text, settings, { answerChat, aside } = 
   }
   if (outcome === "lose") {
     games.delete(displayId);
-    const msg = `เสียดายจังครับ รอบนี้ตอบถูก ${game.correct} จาก ${game.asked} ข้อ ถ้าอยากลองใหม่ พูดว่าเล่นเกมได้เลยนะครับ`;
+    const msg = `เสียดายจังฮะ รอบนี้ตอบถูก ${game.correct} จาก ${game.asked} ข้อ ถ้าอยากลองใหม่ พูดว่าเล่นเกมได้เลยนะฮะ`;
     return turnResult([...feedback, msg], null, {
       emotion: "sad",
       outcome: "lose",
@@ -415,7 +416,7 @@ export async function handle(displayId, text, settings, { answerChat, aside } = 
   game.lastAt = deps.now();
   if (!next.ok) {
     games.delete(displayId);
-    return turnResult([...feedback, "ขอโทษครับ ชลจิตั้งคำถามข้อต่อไปไม่ได้ ขอจบเกมไว้ตรงนี้นะครับ"], null, { emotion: "sad", outcome: "error" });
+    return turnResult([...feedback, "ขอโทษฮะ พี่ชลจิตั้งคำถามข้อต่อไปไม่ได้ ขอจบเกมไว้ตรงนี้นะฮะ"], null, { emotion: "sad", outcome: "error" });
   }
   game.current = next.q;
   return turnResult([...feedback, nextText(game.asked + 1), ...askSegments(next.q)], next.q, {

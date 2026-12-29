@@ -4,10 +4,10 @@ import config from "./config.js";
 export const EMOTIONS = ["neutral", "happy", "surprised", "sad"];
 
 export const ERROR_MESSAGES = {
-  unreachable: "ตอนนี้สมองของชลจิยังไม่พร้อม รอสักครู่นะครับ",
-  timeout: "ขอโทษครับ คิดนานไปหน่อย ลองถามใหม่อีกครั้งนะครับ",
-  no_model: "ยังไม่ได้เปิดสมองของชลจิเลยครับ",
-  empty: "ขอโทษครับ ชลจิยังตอบข้อนี้ไม่ได้ ลองถามใหม่อีกครั้งนะครับ",
+  unreachable: "ตอนนี้สมองของพี่ชลจิยังไม่พร้อม รอสักครู่นะฮะ",
+  timeout: "ขอโทษฮะ คิดนานไปหน่อย ลองถามใหม่อีกครั้งนะฮะ",
+  no_model: "ยังไม่ได้เปิดสมองของพี่ชลจิเลยฮะ",
+  empty: "ขอโทษฮะ พี่ชลจิยังตอบข้อนี้ไม่ได้ ลองถามใหม่อีกครั้งนะฮะ",
 };
 
 /** ใส่ reasoning_effort ลงในคำขอ (ถ้าตั้งค่าไว้) เพื่อไม่ให้โมเดลใช้โควตาโทเคนไปกับการคิดจนไม่เหลือคำตอบ */
@@ -64,7 +64,7 @@ function unescapeJson(raw) {
 
 /** ตัดประโยคที่พูดค้างทิ้ง เหลือถึงคำลงท้ายสุดท้าย — ไม่มีประโยคที่จบเลยคืน "" */
 function keepFinished(text) {
-  const ends = [...text.matchAll(/(?:ครับ|ค่ะ|คะ|[.!?])(?=\s|$)/g)];
+  const ends = [...text.matchAll(/(?:ฮะ|ครับ|ค่ะ|คะ|[.!?])(?=\s|$)/g)];
   const last = ends[ends.length - 1];
   return last ? text.slice(0, last.index + last[0].length) : "";
 }

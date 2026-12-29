@@ -37,9 +37,9 @@ quiz._setDeps({
     return { ok: true, data: judgeReply };
   },
 });
-const Q_PARIS = { question: "เมืองหลวงของฝรั่งเศสคือเมืองอะไรครับ", answer: "ปารีส", accept: ["paris"] };
-const Q_LIB = { question: "ห้องสมุดอยู่อาคารไหนครับ", answer: "อาคาร 2", accept: ["อาคารสอง"] };
-const Q_HOURS = { question: "ห้องสมุดเปิดกี่โมงครับ", answer: "แปดโมงเช้า", accept: ["8 โมง"] };
+const Q_PARIS = { question: "เมืองหลวงของฝรั่งเศสคือเมืองอะไรฮะ", answer: "ปารีส", accept: ["paris"] };
+const Q_LIB = { question: "ห้องสมุดอยู่อาคารไหนฮะ", answer: "อาคาร 2", accept: ["อาคารสอง"] };
+const Q_HOURS = { question: "ห้องสมุดเปิดกี่โมงฮะ", answer: "แปดโมงเช้า", accept: ["8 โมง"] };
 const S = (over = {}) => ({ ...DEFAULT_SETTINGS, ...over });
 
 function reset() {
@@ -124,8 +124,8 @@ test("ถาม 1 ข้อ ตอบถูก → ชนะ ได้ข้อ�
   assert.ok(quiz.isAwaitingAnswer("d1"));
   const r = await quiz.handle("d1", "ปารีสครับ", s);
   assert.equal(r.outcome, "win");
-  assert.match(r.reply, /ถูกต้องครับ/);
-  assert.match(r.reply, /ยินดีด้วยครับ ตอบถูก 1 จาก 1 ข้อ/);
+  assert.match(r.reply, /ถูกต้องฮะ/);
+  assert.match(r.reply, /ยินดีด้วยฮะ ตอบถูก 1 จาก 1 ข้อ/);
   assert.equal(calls.filter((c) => c.name === "quiz_judge").length, 0, "พูดคำตอบตรง ๆ ไม่ต้องถาม AI");
   assert.ok(!quiz.isActive("d1"));
 });
@@ -139,7 +139,7 @@ test("ถาม 3 ถูก 2: ผิด-ถูก-ถูก → ชนะ (ค�
   const r1 = await quiz.handle("d2", "ลอนดอน", s);
   assert.equal(r1.outcome, "wrong");
   assert.match(r1.reply, /คำตอบที่ถูกคือ ปารีส/);
-  assert.ok(r1.reply.includes(`ข้อที่ 2 ครับ ${Q_LIB.question}`));
+  assert.ok(r1.reply.includes(`ข้อที่ 2 ฮะ ${Q_LIB.question}`));
   judgeReply = { kind: "answer", correct: true };
   const r2 = await quiz.handle("d2", "อาคานสอง", s); // ถอดเสียงเพี้ยน
   assert.equal(r2.outcome, "correct");
@@ -157,7 +157,7 @@ test("ถาม 3 ถูก 3: ผิดข้อแรก → แพ้ทั�
   await quiz.start("d3", s);
   const r = await quiz.handle("d3", "ไม่รู้ครับ", s);
   assert.equal(r.outcome, "lose");
-  assert.match(r.reply, /เสียดายจังครับ รอบนี้ตอบถูก 0 จาก 1 ข้อ/);
+  assert.match(r.reply, /เสียดายจังฮะ รอบนี้ตอบถูก 0 จาก 1 ข้อ/);
   assert.ok(!quiz.isActive("d3"));
 });
 
@@ -171,7 +171,7 @@ test("ระหว่างเกมคุยเรื่องอื่นไ�
   const r = await quiz.handle("d4", "ห้องน้ำอยู่ไหน", s, { answerChat: async (t) => ((asked = t), "ห้องน้ำอยู่ทางขวาครับ") });
   assert.equal(asked, "ห้องน้ำอยู่ไหน");
   assert.equal(r.outcome, "chat");
-  assert.equal(r.reply, `ห้องน้ำอยู่ทางขวาครับ กลับมาที่คำถามนะครับ ${Q_PARIS.question}`);
+  assert.equal(r.reply, `ห้องน้ำอยู่ทางขวาครับ กลับมาที่คำถามนะฮะ ${Q_PARIS.question}`);
   assert.equal(quiz.status("d4").asked, 0);
   const rep = await quiz.handle("d4", "ถามอีกทีครับ", s);
   assert.equal(rep.outcome, "repeat");
@@ -264,7 +264,7 @@ test("ผ่านจอจริง: เรียกชื่อแล้วข
   display.send(JSON.stringify({ type: "user_text", id: "b", text: "ปารีส" })); // ไม่มีคำเรียก
   const win = await fromDisplay("say", (m) => m.id === "b");
   assert.equal(win.source, "quiz");
-  assert.match(win.reply, /ยินดีด้วยครับ/);
+  assert.match(win.reply, /ยินดีด้วยฮะ/);
   const alert = await fromOp("quiz_win");
   assert.equal(alert.displayId, "quiz-screen");
   assert.equal(alert.correct, 1);
@@ -280,7 +280,7 @@ test("ผ่านจอจริง: เรียกชื่อแล้วข
   assert.ok(byOp.reply.includes(Q_LIB.question));
   display.send(JSON.stringify({ type: "speech_done", id: byOp.id }));
   display.send(JSON.stringify({ type: "user_text", id: "c", text: "อาคารสอง" }));
-  assert.match((await fromDisplay("say", (m) => m.id === "c")).reply, /ถูกต้องครับ/);
+  assert.match((await fromDisplay("say", (m) => m.id === "c")).reply, /ถูกต้องฮะ/);
 
   // ตัวถอดเสียงเดาผิดในแบบแรก แต่แบบอื่นมีคำเรียก -> ใช้แบบที่มีคำเรียก
   const other = new WebSocket(url);

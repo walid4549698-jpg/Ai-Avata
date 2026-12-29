@@ -51,7 +51,7 @@ let config = {
   greeting: "",
   greetingEmotion: "neutral",
   listenGate: "wakeword",
-  idleHint: 'เรียก "ชลจิ" แล้วถามได้เลยครับ',
+  idleHint: 'เรียก "ชลจิ" แล้วถามได้เลยฮะ',
   quizHint: "",
 };
 
