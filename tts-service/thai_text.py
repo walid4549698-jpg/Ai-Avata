@@ -60,6 +60,15 @@ READINGS = {
     "STEAM": "สตีม",
     "GIS": "จีไอเอส",
     "UV": "ยูวี",
+    "FeverFree": "ฟีเวอร์ฟรี",
+    "CO-IRON": "โคไอรอน",
+    "DuriBot": "ดูริบอต",
+    "Baby Boomer Bag": "เบบี้บูมเมอร์แบ็ก",
+    "Green Tech Against Dust": "กรีนเทคอะเกนสต์ดัสต์",
+    "Dam Inspection Robot": "แดมอินสเปกชันโรบอต",
+    "YOLOv11": "โยโล่เวอร์ชันสิบเอ็ด",
+    "PM2.5": "พีเอ็มสองจุดห้า",
+    "SLAM": "สแลม",
 }
 _READING = re.compile(r"(?<![A-Za-z])(" + "|".join(map(re.escape, READINGS)) + r")(?![A-Za-z])", re.IGNORECASE)
 _READING_BY_LOWER = {k.lower(): v for k, v in READINGS.items()}

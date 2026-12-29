@@ -315,6 +315,12 @@ export function endWithHa(reply) {
   return /[ก-ฮะ-ูเ-ไ็-๎]$/.test(t) ? `${t}ฮะ` : `${t} ฮะ`;
 }
 
+// โครงงานเป็นผลงานของนักเรียน เอไอชอบอ้างว่าเป็น "ของพี่ชลจิ" หรือเรียกว่าโปรโตไทป์ตามคำติดปาก
+const PROJECT = "(Baby Boomer Bag|DuriBot|FeverFree|CO-IRON|OraHeal|Blue Beacon|Green Tech Against Dust|หุ่นยนต์ตรวจเขื่อน)";
+const PROTOTYPE = "โปรโตไทป์(?:\\s*ที่)?(?:\\s*ศูนย์\\s*ศูนย์\\s*สอง\\s*สาม)?(?:\\s*คือ)?\\s*";
+const CLAIMS_PROJECT = new RegExp(`(?:${PROTOTYPE})?${PROJECT}\\s*ของ(?:พี่)?ชลจิ|${PROTOTYPE}${PROJECT}`, "g");
+export const creditStudents = (reply) => reply.replace(CLAIMS_PROJECT, (_, a, b) => `${a || b} `).replace(/\s+/g, " ").trim();
+
 /** คำตอบที่พูดได้ หรือประโยคสำรองถ้ามีคำหยาบ/หลุดกฎ/เป็นภาษาอื่น */
 export function cleanReply(reply) {
   const src = String(reply || "");
@@ -322,7 +328,7 @@ export function cleanReply(reply) {
   let out = stripActing(src).replace(FOREIGN, " ").replace(/[\u200b-\u200f\u2060\ufeff]/g, "");
   out = out.replace(/(\S{1,40}?)(?:\s*\1){4,}/g, "$1"); // พูดวนคำเดิม
   out = politeMale(out).replace(/\s+/g, " ").replace(/^พี่ชลจิทราบ(?:ว่า|ฮะ ?ว่า|ฮะ)\s*(?=.{10})/, "").trim();
-  return /[ก-ฮ]/.test(out) ? out : FALLBACK_REPLY;
+  return /[ก-ฮ]/.test(out) ? creditStudents(out) : FALLBACK_REPLY;
 }
 
 export default { check, cleanReply, politeMale, hasSwear, withoutSwear, squash, FALLBACK_REPLY };

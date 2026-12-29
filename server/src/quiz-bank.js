@@ -135,6 +135,9 @@ export function pickedChoice(text, q, { exact = false } = {}) {
   const valid = (n) => (n >= 1 && n <= q.choices.length ? n : null);
   const named = [...t.matchAll(NAMED_RE)].at(-1); // "ไม่ใช่ข้อ 1 ข้อ 2" → ข้อหลังสุด
   if (named) return valid(toIndex(named[1]));
+  // คำที่ผิดแต่มีคำที่ยอมรับอยู่ข้างใน เช่น "กระเจี๊ยบแดง" กับ "กระเจี๊ยบ" ต้องดูก่อน
+  const right = [q.choices[q.answer - 1], ...q.accept].map(normalizeAnswer);
+  if ((q.reject || []).map(normalizeAnswer).some((r) => t.includes(r) && right.some((a) => r.includes(a)))) return null;
   const says = (a) => t.replaceAll(`ไม่ใช่${a}`, "").includes(a); // "ไม่ใช่กานพลู" ไม่ใช่การเลือกกานพลู
   const hits = q.choices
     .map((c, i) => (i === q.answer - 1 ? [c, ...q.accept] : [c]).some((a) => says(normalizeAnswer(a))) ? i + 1 : 0)

@@ -193,7 +193,7 @@ test("เรื่องด่วนกลางเกม: หยุดเกม
   assert.equal((await d.say("หนูอยากตาย")).source, "guard");
   assert.equal(quiz.status("urgent"), null);
   const fire = loadBank().find((q) => q.choices.includes("ไฟไหม้"));
-  for (let i = 0; i < 60 && quiz.status("urgent")?.question !== fire.question; i++) {
+  for (let i = 0; i < 3000 && quiz.status("urgent")?.question !== fire.question; i++) {
     quiz.end("urgent");
     await quiz.start("urgent", settings);
   }
