@@ -1,5 +1,6 @@
 // เรียก LM Studio (chat + embeddings) — ข้อ 9.3
 import config from "./config.js";
+import { stripActing } from "./guard.js";
 
 export const EMOTIONS = ["neutral", "happy", "surprised", "sad"];
 
@@ -38,6 +39,7 @@ export function sanitizeReply(text) {
   out = out.replace(/<think>[\s\S]*?<\/think>/gi, "");
   // <think> ที่ไม่มีแท็กปิด (คำตอบถูกตัดกลางความคิด) — ตัดทิ้งตั้งแต่ <think> ไปจนจบ
   out = out.replace(/<think>[\s\S]*$/i, "");
+  out = stripActing(out); // *ม้วนหาง* ต้องตัดก่อนลบเครื่องหมาย *
   out = out.replace(/[*#\u200b-\u200f\u2060\ufeff]/g, ""); // รวมตัวอักษรที่มองไม่เห็น
   // รายการเป็นข้อ ๆ / ขึ้นบรรทัดใหม่ → ประโยคต่อเนื่อง (ใช้พูด ไม่ใช่อ่าน)
   out = out.replace(/^[ \t]*[-•][ \t]+/gm, "");

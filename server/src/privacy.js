@@ -20,7 +20,7 @@ const SELF_INTRO_PREFIXES = [
   "ชื่อของฉัน",
 ].sort((a, b) => b.length - a.length);
 
-const POLITE_TRAILING = ["ครับ", "ค่ะ", "คะ", "นะ", "จ้ะ"];
+const POLITE_TRAILING = ["ครับ", "คับ", "ค่ะ", "คะ", "นะ", "จ้ะ"];
 
 const NAME_RE = new RegExp(`(${SELF_INTRO_PREFIXES.join("|")})([^\\s,.!?]+)`, "g");
 

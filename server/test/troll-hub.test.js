@@ -19,6 +19,7 @@ const llm = http.createServer((req, res) => {
   let body = "";
   req.on("data", (c) => (body += c));
   req.on("end", () => {
+    if (!req.url.includes("chat")) return void (res.statusCode = 404, res.end()); // ไม่มีโมเดลแปลงข้อความเป็นเวกเตอร์
     asked.push(JSON.parse(body).messages.at(-1).content);
     res.setHeader("Content-Type", "application/json");
     res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(modelReply) } }] }));
@@ -333,4 +334,42 @@ test("เตือนซ้ำจนกว่าจะกดรับทรา�
   await tick(200);
   assert.ok(!operator.got.some((m) => m.type === "care_remind"), "รับทราบครบแล้วต้องเงียบ");
   fresh.ws.terminate();
+});
+
+test("เด็กพูดตามว่า ฮะ และเรียก พี่ชลจิ ผ่านเส้นทางจริง", async () => {
+  const d = await connect({ role: "display", displayId: "say-ha", voices: [] });
+  await d.until((m) => m.type === "config");
+  assert.match((await d.say("พี่ชลจิฮะ")).reply, /ว่ายังไง/); // เรียกเฉย ๆ
+  assert.match((await d.say("พี่ชลจิฮะ กี่โมงแล้วฮะ")).reply, /นาฬิกา/);
+  // เรียกแบบสุภาพแล้วขอเล่นเกม ต้องเริ่มเกม
+  assert.equal((await d.say("น้องชลจิครับ เล่นเกมได้ไหม")).source, "quiz");
+  // คำตอบเกมที่ลงท้ายว่า ฮะ ต้องไม่ถูกนับเป็นเหตุไฟไหม้
+  const q = loadBank().find((x) => x.question === quiz.status("say-ha").question);
+  await new Promise((r) => setTimeout(r, 1600));
+  const said = await d.say(`${q.choices[q.answer - 1]}ฮะ`);
+  assert.match(said.reply, /ถูกต้อง/);
+  quiz.end("say-ha");
+  const danger = await d.say("ไฟรั่วที่ตู้กดน้ำฮะ"); // เรื่องด่วนไม่ต้องเรียกชื่อ
+  assert.equal(danger.source, "guard");
+  assert.ok(!danger.alarm);
+  await operator.until((m) => m.type === "care_alert" && m.displayId === "say-ha");
+  d.ws.close();
+});
+
+test("ถามเรื่องที่ไฟล์ความรู้ไม่มี → ไม่ทราบ ไม่ให้เอไอเดา / มีข้อมูลแล้วเอไอตอบเอง", async () => {
+  const d = await connect({ role: "display", displayId: "no-data", voices: [] });
+  await d.until((m) => m.type === "config");
+  modelReply = { reply: "ผมยาวช่วยกันน้ำได้ดีมากฮะ", emotion: "neutral" };
+  assert.match((await d.say("ชลจิ ผู้หญิงไว้ผมยาวได้ไหม")).reply, /ไม่ทราบ/);
+  fs.writeFileSync(path.join(tmp, "knowledge", "hair.md"), "## กฎทรงผม\nผู้หญิงไว้ผมยาวได้ แต่ต้องรวบผมให้เรียบร้อย\n");
+  await (await import("../src/rag/indexer.js")).buildIndex(); // ระบบจริงทำให้เองตอนบันทึกไฟล์ความรู้
+  modelReply = { reply: "ได้ฮะ แต่ต้องรวบผมให้เรียบร้อย", emotion: "neutral" };
+  assert.match((await d.say("ชลจิ ผู้หญิงไว้ผมยาวได้ไหม")).reply, /รวบผม/);
+  // เวลาของโรงเรียนตอบจากสคริปต์ ไม่ผ่านเอไอ
+  for (const [q, want] of [["พักเที่ยงกี่โมง", /สิบเอ็ดโมงห้าสิบ/], ["เข้าแถวกี่โมงครับ", /แปดโมงสิบนาที/], ["โรงเรียนเลิกกี่โมง", /บ่ายสามโมงครึ่ง/]]) {
+    const r = await d.say(`ชลจิ ${q}`);
+    assert.match(r.reply, want, q);
+    assert.equal(r.source, "script", q);
+  }
+  d.ws.close();
 });

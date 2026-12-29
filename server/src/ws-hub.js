@@ -1,4 +1,5 @@
 // จัดการการเชื่อมต่อ display / operator, กระจายข้อความ (ข้อ 6, 15.3)
+import { plainEnding } from "./heard.js";
 import { v4 as uuid } from "uuid";
 import config from "./config.js";
 import * as gate from "./gate.js";
@@ -390,7 +391,7 @@ export function createHub({ getSettings, setSettings, remindMs = REMIND_MS }) {
   }
 
   function handleUserText(doc, data) {
-    const clip = (t) => (typeof t === "string" ? t.slice(0, MAX_USER_TEXT_CHARS) : "");
+    const clip = (t) => (typeof t === "string" ? plainEnding(t.slice(0, MAX_USER_TEXT_CHARS)) : "");
     const first = clip(data.text);
     if (!first.trim()) return;
     const alts = (Array.isArray(data.alts) ? data.alts : []).slice(0, 5).map(clip).filter((t) => t.trim());
@@ -402,7 +403,7 @@ export function createHub({ getSettings, setSettings, remindMs = REMIND_MS }) {
       broadcastOperators("raw_heard", { displayId: doc.displayId, text, at: Date.now() });
     }
 
-    if (answeredUrgent(doc, id, [String(data.text).slice(0, 4000), ...alts], s, !!data.busy)) return broadcastDisplays();
+    if (answeredUrgent(doc, id, [plainEnding(String(data.text).slice(0, 4000)), ...alts], s, !!data.busy)) return broadcastDisplays();
     if (data.busy) return; // ชลจิกำลังคิดอยู่ ช่วงนี้รับเฉพาะเรื่องด่วน
     // คำถามใหม่เพิ่งเริ่มพูด ยังไม่มีใครตอบทัน = เศษของคำตอบก่อนหน้า
     if (quiz.isActive(doc.displayId) && Date.now() - (doc.quizSaidAt || 0) < QUIZ_SPEAK_MIN_MS) return;
@@ -451,7 +452,7 @@ export function createHub({ getSettings, setSettings, remindMs = REMIND_MS }) {
   }
 
   function handleInterim(doc, data) {
-    const text = typeof data.text === "string" ? data.text : "";
+    const text = typeof data.text === "string" ? plainEnding(data.text) : "";
     if (!text || data.busy) return;
     const since = heardSince(doc);
     if (since !== doc.heardAt) doc.interims = []; // เริ่มประโยคใหม่

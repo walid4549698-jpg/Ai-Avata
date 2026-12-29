@@ -125,9 +125,12 @@ export function detectWakeWord(text, configuredWords, wakeMatch = 0.75) {
   return called(text, startOrig, endOrig, best, configuredWords);
 }
 
+// "ชลจิครับ กี่โมงแล้ว" — คำลงท้ายที่ติดชื่อไม่ใช่ส่วนของคำถาม (ค้างไว้แล้วกฎถามเวลา/ขอเล่นเกมจะไม่รู้จัก) ไม่รวม "คะแนน"
+const POLITE_AFTER_NAME = /^\s*(?:ครับ|คับ|ค่ะ|คะ(?!แนน|น้า|เน)|จ๊ะ|จ้ะ|จ๋า|ฮะ)+(?=\s*\S)/;
+
 /** ตัดชื่อออกจากประโยค เหลือแต่คำถาม */
 function called(text, start, end, { exact, score }, configuredWords) {
-  let remainder = (text.slice(0, start) + text.slice(end).replace(HEARD_KRUB, "")).trim();
+  let remainder = (text.slice(0, start) + text.slice(end).replace(POLITE_AFTER_NAME, "").replace(HEARD_KRUB, "")).trim();
   remainder = remainder.replace("เหล้านิทาน", "เล่านิทาน"); // "...จิ เล่านิทาน" ถอดเป็น "ชวนกินเหล้านิทาน"
   // ตะโกนเรียกซ้ำ ๆ "ชลจิชลจิชลจิ" → ตัดชื่อออกให้หมด
   const again = remainder ? detectWakeWord(remainder, configuredWords, 1) : null;
