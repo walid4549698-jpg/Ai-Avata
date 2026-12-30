@@ -3,7 +3,7 @@ import { readScript } from "./store/scripts.js";
 import { readKnowledgeAnyExt } from "./store/knowledge.js";
 import { matchScript, retrieveTopK } from "./rag/retriever.js";
 import { askLLM, ERROR_MESSAGES } from "./llm.js";
-import { hasSwear, withoutSwear, cleanReply, addComfort, noJokeInDanger, endWithHa } from "./guard.js";
+import { hasSwear, withoutSwear, cleanReply, addComfort, noJokeInDanger, endWithHa, offerTalk } from "./guard.js";
 import { plainEnding } from "./heard.js";
 import { extractNames } from "./privacy.js";
 import { quickReply } from "./quick.js";
@@ -147,7 +147,7 @@ export async function answerQuestion({ text: raw, settings, history = [] }) {
   // ผู้ถามบอกชื่อมา ห้ามพูดชื่อออกลำโพง
   const said = extractNames(text).reduce((r, name) => r.split(name).join(""), noJokeInDanger(text, endWithHa(cleanReply(result.reply))));
   return {
-    reply: result.emotion === "sad" ? addComfort(said) : said,
+    reply: offerTalk(text, result.emotion === "sad" ? addComfort(said) : said),
     emotion: result.emotion,
     source: "rag",
     entryId: null,

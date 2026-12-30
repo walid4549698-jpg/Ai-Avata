@@ -72,8 +72,8 @@ export function spokenAnswer(q) {
 }
 
 const NUMBER = { 1: 1, หนึ่ง: 1, นึง: 1, แรก: 1, 2: 2, สอง: 2, 3: 3, สาม: 3, 4: 4, สี่: 4 };
-const NUM = "(1|2|3|4|หนึ่ง|นึง|แรก|สอง|สาม|สี่|สุดท้าย)";
-const NAMED_RE = new RegExp(`(?:ข้อ|ขอ|เบอร์|หมายเลข|ตัวเลือก|อัน)(?:ที่)?${NUM}(?!มิติ)`, "g");
+const NUM = "(1|2|3|4|หนึ่ง|นึง|แรก|กลาง|สอง|สาม|สี่|สุดท้าย)";
+const NAMED_RE = new RegExp(`(?:ข้อ|ขอ|เบอร์|หมายเลข|เลข|ตัวเลือก|อัน)(?:ที่)?(?:ตรง)?${NUM}(?!มิติ)`, "g");
 const BARE_RE = new RegExp(`^(?:ที่)?${NUM}$`);
 
 const NOT_THIS_RE = new RegExp(`(?:ไม่ใช่|ไม่เอา|ไม่เลือก|ไม่ตอบ)(?:ข้อ|เบอร์|หมายเลข)(?:ที่)?${NUM}`, "g");
@@ -131,7 +131,7 @@ export function pickedChoice(text, q, { exact = false } = {}) {
   const t = full.replace(NOT_THIS_RE, "");
   if (full && !t) return null; // "ไม่ใช่ข้อหนึ่ง" ไม่ได้เลือกข้อไหน
   if (pickedMany(text, q)) return null;
-  const toIndex = (word) => (word === "สุดท้าย" ? q.choices.length : NUMBER[word]);
+  const toIndex = (word) => (word === "สุดท้าย" ? q.choices.length : word === "กลาง" ? (q.choices.length === 3 ? 2 : 0) : NUMBER[word]);
   const valid = (n) => (n >= 1 && n <= q.choices.length ? n : null);
   const named = [...t.matchAll(NAMED_RE)].at(-1); // "ไม่ใช่ข้อ 1 ข้อ 2" → ข้อหลังสุด
   if (named) return valid(toIndex(named[1]));

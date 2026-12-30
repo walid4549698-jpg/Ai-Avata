@@ -2,6 +2,7 @@
 // (โมเดลเล็กตอบเรื่องพวกนี้เพี้ยน เช่น "ขอบคุณครับ" → "ยินดีด้วยครับ" และเดาวันที่จากไฟล์ความรู้)
 import { isLaugh, looksLikeQuestion } from "./quiz-rules.js";
 import { scrub } from "./privacy.js";
+import { answerSum } from "./calc.js";
 
 const DAYS = ["อาทิตย์", "จันทร์", "อังคาร", "พุธ", "พฤหัสบดี", "ศุกร์", "เสาร์"];
 const MONTHS = ["มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน", "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม"];
@@ -11,12 +12,22 @@ const END = "(?:แล้ว|อ่ะ|เหรอ|หรอ|นะ|ครั�
 const DATE_RE = new RegExp(`^(?:แล้ว)?(เมื่อวาน|วันนี้|พรุ่งนี้|มะรืน)(?:นี้)?(?:เป็น|คือ|ตรงกับ)?(?:วันอะไร|วันที่เท่าไ[รห](?:ร่|่)?|วันที่อะไร|วันไหน)${END}`);
 const TIME_RE = new RegExp(`^(?:ตอนนี้|ขณะนี้|นี่)?(?:มัน)?(?:กี่โมง|เวลาเท่าไ[รห](?:ร่|่)?|เวลากี่โมง|บอกเวลา)${END}`);
 
+const YEAR_RE = new RegExp(`^(?:แล้ว)?(ปีนี้|ตอนนี้ปี|นี่ปี|ปีหน้า|ปีที่แล้ว|ปีก่อน)(?:เป็น|คือ|มัน)?(?:ปี)?(?:พศ|คศ|พุทธศักราช|คริสต์ศักราช)?(?:ที่)?(?:อะไร|เท่าไ[รห](?:ร่|่)?)${END}`);
+const MONTH_RE = new RegExp(`^(?:แล้ว)?(?:เดือนนี้|ตอนนี้)(?:เป็น|คือ)?เดือน(?:อะไร|ไหน)${END}`);
+
 export function answerClock(text, now = new Date()) {
   const t = String(text || "").replace(/[\s.,!?]+/g, "");
   if (TIME_RE.test(t)) {
     const m = now.getMinutes();
     return `ตอนนี้ ${now.getHours()} นาฬิกา${m ? ` ${m} นาที` : "ตรง"}ฮะ`;
   }
+  const y = YEAR_RE.exec(t);
+  if (y) {
+    const word = /หน้า|แล้ว|ก่อน/.test(y[1]) ? y[1] : "ปีนี้";
+    const year = now.getFullYear() + (word === "ปีหน้า" ? 1 : word === "ปีนี้" ? 0 : -1);
+    return /คศ|คริสต์/.test(t) ? `${word}คริสต์ศักราช ${year} ฮะ` : `${word}พุทธศักราช ${year + 543} ฮะ`;
+  }
+  if (MONTH_RE.test(t)) return `เดือนนี้เดือน${MONTHS[now.getMonth()]}ฮะ`;
   const d = DATE_RE.exec(t);
   if (!d) return null;
   const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + OFFSET[d[1]]);
@@ -52,6 +63,8 @@ export const phrases = () => [...SMALL_TALK.map(([, reply]) => reply), NAME_REPL
 export function quickReply(text, { now, game = true } = {}) {
   const clock = answerClock(text, now);
   if (clock) return { reply: clock, emotion: "neutral" };
+  const sum = answerSum(text);
+  if (sum) return { reply: sum, emotion: "happy" };
   const t = String(text || "").toLowerCase().replace(/[\s.,!?'"\u200b-\u200f]+/g, "");
   const hit = SMALL_TALK.find(([re]) => re.test(t));
   if (hit) return { reply: hit[1], emotion: "happy" };
