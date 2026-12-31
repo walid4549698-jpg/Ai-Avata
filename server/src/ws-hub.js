@@ -291,7 +291,7 @@ export function createHub({ getSettings, setSettings, remindMs = REMIND_MS }) {
   /** ตอบด้วยประโยคที่เขียนไว้ (ด่า ลามก เรื่องอันตราย ฯลฯ) — เรื่องด่วนแจ้งผู้ควบคุมให้ไปดูแลด้วย */
   function sayGuard(doc, id, text, g) {
     if (g.urgent && quiz.end(doc.displayId)) broadcastQuiz(doc.displayId, "urgent"); // เรื่องด่วนสำคัญกว่าเกม
-    send(doc.ws, "say", { id, reply: g.reply, subtitle: g.subtitle, emotion: g.emotion, source: "guard", alarm: g.alarm, audio: audioFor(g.reply) });
+    send(doc.ws, "say", { id, reply: g.reply, subtitle: g.subtitle, emotion: g.emotion, source: "guard", alarm: g.alarm, urgent: !!g.urgent, audio: audioFor(g.reply) });
     broadcastOperators("event", { displayId: doc.displayId, kind: "say", text: g.subtitle, emotion: g.emotion, source: `guard:${g.kind}`, at: Date.now() });
     // เรื่องที่เด็กเล่าให้ฟังไม่เก็บลงไฟล์ บันทึกแค่หมวด
     logEvent({ displayId: doc.displayId, kind: "guard", text: g.urgent ? `(${g.label})` : text, reply: g.subtitle, source: `guard:${g.kind}` });

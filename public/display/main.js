@@ -254,7 +254,7 @@ function handleSay(msg) {
   tts.speak(
     msg.id,
     msg.reply || "",
-    { voiceName: config.voiceName, rate: config.rate, pitch: config.pitch, onMouth: setMouth, audio: msg.audio || null },
+    { voiceName: config.voiceName, rate: config.rate, pitch: config.pitch, onMouth: setMouth, audio: msg.audio || null, urgent: !!msg.urgent },
     {
       onStart: () => {
         if (phase !== "speaking") startSpeaking();

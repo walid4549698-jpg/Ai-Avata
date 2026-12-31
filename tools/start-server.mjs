@@ -752,11 +752,10 @@ const SPEED_TEXTS = [
   "โรงเรียนเปิดเจ็ดโมงครึ่ง และเข้าแถวแปดโมงสิบนาทีฮะ",
   "ห้องพยาบาลอยู่ชั้นล่างของอาคารหนึ่ง ใกล้กับห้องประชาสัมพันธ์ เดินตรงไปแล้วเลี้ยวซ้ายได้เลยฮะ",
 ];
-const DISPLAY_WAIT_SEC = 9; // จอรอเสียงท่อนแรกได้นานเท่านี้ ก่อนเปลี่ยนไปใช้เสียง Windows
+const DISPLAY_WAIT_SEC = 30; // จอรอเสียงแต่ละท่อนได้นานเท่านี้ ก่อนเปลี่ยนไปใช้เสียง Windows (ตรงกับ public/display/tts.js — เหตุฉุกเฉินรอแค่ 9)
 export const NFE_CHOICES = [
-  { n: 32, label: "ชัดที่สุด (ค่าเริ่มต้น)" },
-  { n: 24, label: "ชัด เร็วขึ้นราว 1 ใน 4" },
-  { n: 16, label: "เร็วเกือบเท่าตัว เสียงอาจด้อยลงนิดหน่อย" },
+  { n: 16, label: "สร้างเสียงเร็วขึ้นราวเท่าตัว เสียงอาจด้อยลงนิดหน่อย" },
+  { n: 32, label: "เสียงชัดที่สุด แต่ช้ากว่า (ค่าเริ่มต้น)" },
 ];
 
 /** สรุปผลจากเวลาที่ช้าที่สุด (วินาที) */
@@ -779,15 +778,25 @@ async function gpuMemory() {
 
 async function stepNfe() {
   const s = readSettings();
-  line(`  ขั้นการสร้างเสียง (ยิ่งน้อยยิ่งเร็ว) — ตอนนี้ ${s.ttsNfe}`);
-  NFE_CHOICES.forEach((c, i) => line(`    ${i + 1}) ${c.n} ขั้น — ${c.label}`));
-  const a = await ask("  เลือก [กด Enter = ไม่เปลี่ยน]: ");
-  const c = NFE_CHOICES[Number(a) - 1];
-  if (!a || !c) return false;
-  if (c.n === s.ttsNfe) return false;
-  saveSettings({ ttsNfe: c.n });
-  line(`  ✓ ตั้งเป็น ${c.n} ขั้น`);
-  return true;
+  line(`  ความละเอียดเสียงชลจิ — ตอนนี้ ${s.ttsNfe} ขั้น`);
+  NFE_CHOICES.forEach((c, i) => line(`    ${i + 1}) ${c.n} ขั้น — ${c.label}${c.n === s.ttsNfe ? "  ← ใช้อยู่" : ""}`));
+  for (;;) {
+    const a = await ask("  เลือก [กด Enter = ไม่เปลี่ยน]: ");
+    if (!a) return false;
+    // พิมพ์เลขข้อ (1/2) หรือพิมพ์จำนวนขั้น (16/32) ก็ได้
+    const c = NFE_CHOICES.find((x, i) => a === String(i + 1) || a === String(x.n));
+    if (!c) {
+      line("  ✗ พิมพ์ 1 หรือ 2");
+      continue;
+    }
+    if (c.n === s.ttsNfe) {
+      line(`  ใช้ ${c.n} ขั้นอยู่แล้ว`);
+      return false;
+    }
+    saveSettings({ ttsNfe: c.n });
+    line(`  ✓ ตั้งเป็น ${c.n} ขั้น (มีผลตอนเปิดระบบครั้งถัดไป)`);
+    return true;
+  }
 }
 
 /** วัดเวลาที่ API ใช้สร้างเสียง (รวมเวลาเดินทางทางอินเทอร์เน็ต) */
@@ -1022,7 +1031,7 @@ async function stepVoice() {
     }
     line(`    เสียงต้นแบบ : ${hasCustomVoice() ? "เสียงที่ตั้งเอง" : "เสียงตัวอย่างที่มากับโปรแกรม"}`);
     line(`    ความเร็วพูด : ${s.ttsSpeed}`);
-    line(`    ขั้นการสร้างเสียง : ${s.ttsNfe}`);
+    line(`    ความละเอียดเสียง : ${s.ttsNfe} ขั้น (เปลี่ยนที่หน้าแรก เมนู 8)`);
     line(`    ติดตั้งแล้ว  : ${voiceInstalled() ? `✓ (${voiceHome()})` : "✗ ยังไม่ได้ติดตั้ง"}`);
     line("    1) ใช้เสียงชลจิ (โมเดลเสียงในเครื่องประมวลผล)");
     line("    2) ใช้เสียง Windows ในเครื่องแสดงผล");
@@ -1030,7 +1039,7 @@ async function stepVoice() {
     line("    4) กลับไปใช้เสียงตัวอย่าง");
     line("    5) ปรับความเร็วพูด");
     line("    6) ลองฟัง");
-    line("    7) ทดสอบความเร็ว / ปรับขั้นการสร้างเสียง");
+    line("    7) ทดสอบความเร็วการสร้างเสียง");
     line("    8) ใช้เสียงจาก API ภายนอก (Gemini / Azure / ElevenLabs / บริการอื่น)");
     line("    0) กลับ");
     const c = await ask("  เลือก: ");
@@ -1202,6 +1211,7 @@ async function showSummary() {
   line(`    รหัสผู้ควบคุม  : ${s.pin === DEFAULT_PIN ? "✗ ยังเป็นค่าตัวอย่าง 1234 (ควรเปลี่ยน — เมนู 3)" : "ตั้งแล้ว"}`);
   line(`    พอร์ต          : ${s.port}`);
   line(`    เสียงพูด       : ${voiceLabel(s.ttsVoice)}${voiceWarning(s.ttsVoice)}`);
+  if (s.ttsVoice === "local") line(`    ความละเอียดเสียง: ${s.ttsNfe} ขั้น`);
   line(`    เกมตอบคำถาม    : ${quizSummary(readQuizSettings())}`);
   line();
   line("  [Enter] เปิดระบบ");
@@ -1212,6 +1222,7 @@ async function showSummary() {
   line("    5) เสียงพูด");
   line("    6) ติดตั้งใหม่ / ซ่อมการติดตั้ง");
   line("    7) เกมตอบคำถาม (จำนวนข้อ / ตอบถูกกี่ข้อได้รางวัล)");
+  line("    8) ความละเอียดเสียงชลจิ (16 ขั้น = เร็ว / 32 ขั้น = ชัด)");
   line("    0) ออก");
 }
 
@@ -1345,7 +1356,7 @@ async function proveVoice() {
       const v = speedVerdict(ms / 1000);
       level = v.level;
       line(`  ${v.text}`);
-      if (v.level !== "good") line("    ปรับได้ที่ เปิดระบบ.bat → เมนู 5 → 7");
+      if (v.level !== "good") line("    เลือกแบบเร็ว (16 ขั้น) ได้ที่ เปิดระบบ.bat → เมนู 8");
       const file = path.join(os.tmpdir(), `nongbot-voice-sample-${process.pid}.wav`);
       fs.writeFileSync(file, wav);
       line("  ▶ กำลังเล่นออกลำโพง...");
@@ -1451,6 +1462,7 @@ async function main() {
     else if (c === "4") await stepPort();
     else if (c === "5") await stepVoice();
     else if (c === "7") await stepQuiz();
+    else if (c === "8") await stepNfe();
     else if (c === "6") {
       if (await installAll({ repair: true })) saveSettings({ ttsVoice: "local" });
     } else if (c === "0" || c === "q") break;

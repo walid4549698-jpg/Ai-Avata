@@ -78,7 +78,9 @@ let currentSession = null;
 let currentAudio = null; // { el, stopMouth }
 
 // ---------- เล่นไฟล์เสียงจากเครื่องประมวลผล ----------
-const AUDIO_START_TIMEOUT_MS = 9000; // ถ้าเสียงยังไม่เริ่มเล่นภายในเวลานี้ ใช้เสียง Windows แทน
+// แต่ละท่อนรอเสียงได้นานเท่านี้ ก่อนใช้เสียง Windows แทน (การ์ดจอเล็กสร้างท่อนแรกช้าสุดที่วัดได้ 22 วินาที)
+const AUDIO_START_TIMEOUT_MS = 30000;
+const URGENT_START_TIMEOUT_MS = 9000; // เหตุฉุกเฉินต้องพูดให้เร็ว รอนานไม่ได้
 let audioCtx = null;
 
 /** เรียกตอนผู้ใช้แตะจอครั้งแรก — ปลดล็อกเสียงของเบราว์เซอร์ */
@@ -170,6 +172,7 @@ function normalizeParts(audio, text) {
  */
 function speakAudio(id, text, opts, callbacks) {
   const { onMouth } = opts;
+  const waitMs = opts.urgent ? URGENT_START_TIMEOUT_MS : AUDIO_START_TIMEOUT_MS;
   const parts = normalizeParts(opts.audio, text);
   const session = { id, cancelled: false };
   currentSession = session;
@@ -226,7 +229,7 @@ function speakAudio(id, text, opts, callbacks) {
     let started = false;
     const analyser = attachAnalyser(el);
     clearTimeout(startTimer);
-    startTimer = setTimeout(() => fallbackFrom(i), AUDIO_START_TIMEOUT_MS);
+    startTimer = setTimeout(() => fallbackFrom(i), waitMs);
 
     el.onplaying = () => {
       if (started || session.cancelled) return;

@@ -312,7 +312,9 @@ test("ชลจิกำลังคิด (busy) -> รับเฉพาะเ
 test("เตือนซ้ำจนกว่าจะกดรับทราบครบ แล้วจอเลิกแดง / เรื่องที่เด็กเล่าเป็นความลับไม่ขึ้นจอแดง", async () => {
   const list = () => operator.got.findLast((m) => m.type === "care_list")?.alerts ?? [];
   const d = await connect({ role: "display", displayId: "remind" });
-  assert.equal((await d.say("ครูจับก้นหนู")).alarm, false);
+  const told = await d.say("ครูจับก้นหนู");
+  assert.equal(told.alarm, false);
+  assert.equal(told.urgent, true, "เรื่องด่วนทุกแบบต้องบอกจอว่าห้ามรอเสียงนาน แม้ไม่ขึ้นจอแดง");
   assert.equal((await d.say("เพื่อนเป็นลม")).alarm, true);
   operator.got.length = 0;
   await tick(250);
